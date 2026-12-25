@@ -17,10 +17,10 @@ static int connection_open(CONNECTION_T *connection);
 /// @brief cleanup on error
 /// @param *connection
 static void connection_cleanup(CONNECTION_T *connection) {
-	if (connection->socket >= 0)
-		close(connection->socket);
+	if (platform_socket_valid(connection->socket))
+		platform_socket_close(connection->socket);
 
-	connection->socket = -1;
+	connection->socket = SENCD_INVALID_SOCKET;
 	connection->state = CONNECTION_DISCONNECTED;
 }
 
@@ -30,7 +30,7 @@ static void connection_cleanup(CONNECTION_T *connection) {
 
 void connection_init(CONNECTION_T *connection) {
 	memset(connection, 0, sizeof(*connection));
-	connection->socket = -1;
+	connection->socket = SENCD_INVALID_SOCKET;
 	connection->state = CONNECTION_DISCONNECTED;
 }
 
@@ -82,10 +82,10 @@ int connection_disconnect(CONNECTION_T *connection) {
 
 ssize_t connection_send(CONNECTION_T *connection, const void *buffer,
 						size_t length) {
-	ssize_t sent = send(connection->socket, buffer, length, 0);
+	ssize_t sent = send(connection->socket, (const char *)buffer, (int)length, 0);
 
 	if (sent > 0) {
-		connection->bytes_sent += sent;
+		connection->bytes_sent += (uint64_t)sent;
 		connection->packets_sent++;
 	}
 
@@ -94,10 +94,10 @@ ssize_t connection_send(CONNECTION_T *connection, const void *buffer,
 
 ssize_t connection_receive(CONNECTION_T *connection, void *buffer,
 						   size_t length) {
-	ssize_t rec = recv(connection->socket, buffer, length, 0);
+	ssize_t rec = recv(connection->socket, (char *)buffer, (int)length, 0);
 
 	if (rec > 0) {
-		connection->bytes_received += rec;
+		connection->bytes_received += (uint64_t)rec;
 		connection->packets_received++;
 	}
 
@@ -111,7 +111,7 @@ ssize_t connection_receive(CONNECTION_T *connection, void *buffer,
 static int connection_create_socket(CONNECTION_T *connection) {
 	connection->socket = socket(AF_INET, SOCK_STREAM, 0);
 
-	if (connection->socket < 0) {
+	if (!platform_socket_valid(connection->socket)) {
 		log_msg(ERROR_MSG, CLIENT_RT, "Socket failed to create. Error:");
 		perror("socket");
 		connection_cleanup(connection);

@@ -8,13 +8,14 @@
 #ifndef SESSION_MANAGER_H
 #define SESSION_MANAGER_H
 
-#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "session.h"
 
+#include "../shared/platform.h"
+#include "../shared/thread.h"
 #include "../tunnel/tun.h"
 #include "../tunnel/tunnel_compress.h"
 #include "../tunnel/tunnel_packet.h"
@@ -35,10 +36,10 @@
 typedef struct {
 	SESSION_T *sessions[MAX_SESSIONS];
 	CRYPTO_CONTEXT_T identity;
-	pthread_mutex_t lock;
+	thread_mutex_t lock;
 	TUN_DEVICE_T *tun;
 	uint32_t session_count;
-	int udp_socket;
+	socket_t udp_socket;
 } SESSION_MANAGER_T;
 
 //--============
@@ -57,7 +58,7 @@ int session_manager_init(SESSION_MANAGER_T *manager);
 /// @param *ip
 /// @return SESSION_T*: NULL on failure
 SESSION_T *session_manager_connect(SESSION_MANAGER_T *manager,
-								   SESSION_ROLE_T role, int socket,
+								   SESSION_ROLE_T role, socket_t socket,
 								   const char *ip);
 
 /// @brief disconnect all sessions

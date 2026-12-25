@@ -8,13 +8,11 @@
 #ifndef CORE_CLIENT_H
 #define CORE_CLIENT_H
 
-#include <arpa/inet.h>
-
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "../debug/logs.h"
+#include "../shared/platform.h"
 
 //--============
 // -- CONSTS
@@ -43,7 +41,7 @@ typedef struct {
 	uint64_t bytes_sent;
 	uint64_t bytes_received;
 	uint32_t session_id;
-	int socket;
+	socket_t socket;
 	CONNECTION_STATE state;
 	uint16_t port;
 } CONNECTION_T;

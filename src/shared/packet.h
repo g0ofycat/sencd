@@ -8,14 +8,13 @@
 #ifndef PACKET_H
 #define PACKET_H
 
-#include <arpa/inet.h>
-
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../debug/logs.h"
+#include "platform.h"
 
 //--============
 // -- CONSTS
@@ -85,13 +84,13 @@ void packet_destroy(PACKET *packet);
 /// @param socket
 /// @param *packet
 /// @return int: success bool
-int packet_send(int socket, PACKET *packet);
+int packet_send(socket_t socket, PACKET *packet);
 
 /// @brief recv a packet from the given socket
 /// @param socket
 /// @param *packet
 /// @return int: success bool
-int packet_receive(int socket, PACKET *packet);
+int packet_receive(socket_t socket, PACKET *packet);
 
 /// @brief wrapper for initializing and formatting a packet
 /// @return int: success bool

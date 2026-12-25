@@ -13,9 +13,11 @@ pkg_check_modules(ZSTD REQUIRED libzstd)
 if (WIN32)
 	set(PLATFORM_SOURCES src/platform/windows/tun.c)
 	set(PLATFORM_INCLUDE_DIR src/platform/windows)
+	set(PLATFORM_LIBS iphlpapi ws2_32)
 else()
 	set(PLATFORM_SOURCES src/platform/linux/tun.c)
 	set(PLATFORM_INCLUDE_DIR src/platform/linux)
+	set(PLATFORM_LIBS "")
 endif()
 
 add_executable(sencd-client
@@ -52,7 +54,7 @@ target_include_directories(sencd-client PRIVATE
 )
 
 target_link_directories(sencd-client PRIVATE ${SODIUM_LIBRARY_DIRS} ${CJSON_LIBRARY_DIRS} ${ZSTD_LIBRARY_DIRS})
-target_link_libraries(sencd-client PRIVATE ${SODIUM_LIBRARIES} ${CJSON_LIBRARIES} ${ZSTD_LIBRARIES})
+target_link_libraries(sencd-client PRIVATE ${SODIUM_LIBRARIES} ${CJSON_LIBRARIES} ${ZSTD_LIBRARIES} ${PLATFORM_LIBS})
 
 add_executable(sencd-server
 	main/server.c
@@ -88,4 +90,4 @@ target_include_directories(sencd-server PRIVATE
 )
 
 target_link_directories(sencd-server PRIVATE ${SODIUM_LIBRARY_DIRS} ${CJSON_LIBRARY_DIRS} ${ZSTD_LIBRARY_DIRS})
-target_link_libraries(sencd-server PRIVATE ${SODIUM_LIBRARIES} ${CJSON_LIBRARIES} ${ZSTD_LIBRARIES})
+target_link_libraries(sencd-server PRIVATE ${SODIUM_LIBRARIES} ${CJSON_LIBRARIES} ${ZSTD_LIBRARIES} ${PLATFORM_LIBS})

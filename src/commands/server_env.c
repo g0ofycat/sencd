@@ -1,5 +1,7 @@
 #include "server_env.h"
 
+#include <errno.h>
+
 //--============
 // -- COMMANDS
 //--============
@@ -55,22 +57,27 @@ static void *server_listener(void *arg) {
 		FD_ZERO(&readfds);
 		FD_SET(listener->server->socket, &readfds);
 		struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
-		int ready = select(listener->server->socket + 1, &readfds, NULL, NULL, &timeout);
+		int ready = select(SENCD_SELECT_NFDS(listener->server->socket), &readfds, NULL, NULL, &timeout);
 
 		if (!listener->server->running)
 			break;
 
 		if (ready < 0) {
+#ifdef _WIN32
+			if (WSAGetLastError() == WSAEINTR)
+				continue;
+#else
 			if (errno == EINTR)
 				continue;
+#endif
 			break;
 		}
 		if (ready == 0)
 			continue;
 
 		char client_ip[INET_ADDRSTRLEN];
-		int client = server_accept(listener->server, client_ip, sizeof(client_ip));
-		if (client < 0)
+		socket_t client = server_accept(listener->server, client_ip, sizeof(client_ip));
+		if (!platform_socket_valid(client))
 			continue;
 
 		if (session_manager_connect(
@@ -78,7 +85,7 @@ static void *server_listener(void *arg) {
 					SESSION_SERVER,
 					client,
 					client_ip) == NULL) {
-			close(client);
+			platform_socket_close(client);
 		}
 	}
 
@@ -110,7 +117,7 @@ void start_server_environment(int argc, char *argv[]) {
 		log_msg(ERROR_MSG, SERVER_RT, "Failed to initialize session manager");
 		force_logs = 0;
 		server_shutdown(&server);
-		pthread_mutex_destroy(&session_manager.lock);
+		thread_mutex_destroy(&session_manager.lock);
 		return;
 	}
 
@@ -118,31 +125,26 @@ void start_server_environment(int argc, char *argv[]) {
 		log_msg(ERROR_MSG, SERVER_RT, "Failed to start UDP tunnel listener");
 		force_logs = 0;
 		server_shutdown(&server);
-		pthread_mutex_destroy(&session_manager.lock);
+		thread_mutex_destroy(&session_manager.lock);
 		return;
 	}
 
 	force_logs = 0;
 
-	pthread_t udp_thread;
-	pthread_create(&udp_thread, NULL, session_manager_udp_listener, &session_manager);
+	thread_t udp_thread;
+	thread_create(&udp_thread, session_manager_udp_listener, &session_manager);
 
-	pthread_t tun_sender_thread;
-	pthread_create(&tun_sender_thread, NULL, session_manager_tun_sender, &session_manager);
+	thread_t tun_sender_thread;
+	thread_create(&tun_sender_thread, session_manager_tun_sender, &session_manager);
 
 	SERVER_LISTENER_DATA listener_data = {
 		.server = &server,
 		.session_manager = &session_manager
 	};
 
-	pthread_t listener_thread;
+	thread_t listener_thread;
 
-	pthread_create(
-			&listener_thread,
-			NULL,
-			server_listener,
-			&listener_data
-			);
+	thread_create(&listener_thread, server_listener, &listener_data);
 
 	char input[256];
 
@@ -158,13 +160,13 @@ void start_server_environment(int argc, char *argv[]) {
 	}
 
 	server_shutdown(&server);
-	pthread_join(listener_thread, NULL);
+	thread_join(listener_thread, NULL);
 
-	close(session_manager.udp_socket);
-	session_manager.udp_socket = -1;
-	pthread_join(udp_thread, NULL);
-	pthread_join(tun_sender_thread, NULL);
+	platform_socket_close(session_manager.udp_socket);
+	session_manager.udp_socket = SENCD_INVALID_SOCKET;
+	thread_join(udp_thread, NULL);
+	thread_join(tun_sender_thread, NULL);
 
 	session_manager_disconnect_all(&session_manager);
-	pthread_mutex_destroy(&session_manager.lock);
+	thread_mutex_destroy(&session_manager.lock);
 }

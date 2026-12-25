@@ -8,17 +8,15 @@
 #ifndef SESSION_H
 #define SESSION_H
 
-#include <arpa/inet.h>
-
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "../client/client_core.h"
 #include "../shared/packet.h"
 
 #include "../shared/auth.h"
+#include "../shared/platform.h"
 #include "../shared/security/crypto.h"
 
 #include "../tunnel/udp_tunnel.h"
@@ -50,7 +48,7 @@ typedef struct {
 	uint8_t tunnel_ip_octet;
 	SESSION_STATE_T state;
 	SESSION_ROLE_T role;
-	int socket;
+	socket_t socket;
 } SESSION_T;
 
 //--============
@@ -70,7 +68,7 @@ void session_init(SESSION_T *session, SESSION_ROLE_T role);
 /// @param *identity
 /// @param *trusted_peer_key
 /// @return int: success bool
-int session_create(SESSION_T *session, SESSION_ROLE_T role, int socket,
+int session_create(SESSION_T *session, SESSION_ROLE_T role, socket_t socket,
 				   const char *ip, const CRYPTO_CONTEXT_T *identity,
 				   const unsigned char *trusted_peer_key);
 

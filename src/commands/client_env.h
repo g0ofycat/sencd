@@ -8,7 +8,6 @@
 #ifndef CLIENT_ENV_H
 #define CLIENT_ENV_H
 
-#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -18,6 +17,8 @@
 #include "../debug/logs.h"
 
 #include "../sessions/session_manager.h"
+#include "../shared/platform.h"
+#include "../shared/thread.h"
 #include "../tunnel/tunnel_compress.h"
 
 //--============
@@ -33,7 +34,7 @@
 // -- TYPEDEFS
 //--============
 
-typedef void (*CLIENT_COMMAND_FUNC)();
+typedef void (*CLIENT_COMMAND_FUNC)(char **argv);
 
 typedef struct {
 	const char *command;

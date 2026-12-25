@@ -9,7 +9,12 @@
 #ifndef TUN_H
 #define TUN_H
 
+#ifdef _WIN32
+#include <BaseTsd.h>
+typedef SSIZE_T ssize_t;
+#else
 #include <sys/types.h>
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -47,7 +52,7 @@ TUN_DEVICE_T *tun_open(const TUN_CONFIG_T *config);
 /// @brief read one raw IP packet from the TUN device
 /// @param *dev
 /// @param *buffer, buffer_size: output buffer
-/// @return ssize_t: bytes read, -1 on error
+/// @return ssize_t: bytes read, 0 when no packet is available, -1 on error
 ssize_t tun_read(TUN_DEVICE_T *dev, uint8_t *buffer, size_t buffer_size);
 
 /// @brief write one raw IP packet to the TUN device
@@ -56,10 +61,11 @@ ssize_t tun_read(TUN_DEVICE_T *dev, uint8_t *buffer, size_t buffer_size);
 /// @return ssize_t: bytes written, -1 on error
 ssize_t tun_write(TUN_DEVICE_T *dev, const uint8_t *buffer, size_t length);
 
-/// @brief dev->fd
+/// @brief wait until the TUN device has a packet to read
 /// @param *dev
-/// @return int
-int tun_get_fd(TUN_DEVICE_T *dev);
+/// @param timeout_ms: maximum time to wait in milliseconds
+/// @return int: 1 when readable, 0 on timeout, -1 on error
+int tun_wait_readable(TUN_DEVICE_T *dev, int timeout_ms);
 
 /// @brief close and clean up the TUN device
 /// @param *dev

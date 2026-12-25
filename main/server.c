@@ -32,8 +32,13 @@ int main(int argc, char *argv[]) {
 				// "-    limit <argv='n': default='inf'> [Limit the server to process a maximum amount of 'n' packages per second]\n"
 				// "-    setpwd [Set the administrator password, mainly used for remote control access on the client]\n");
 	} else if (strcmp(argv[1], "start") == 0) {
+		if (platform_socket_init() != 0) {
+			fprintf(stderr, "sencd-server: Failed to initialize networking\n");
+			return 1;
+		}
 		crypto_init();
 		start_server_environment(argc, argv);
+		platform_socket_cleanup();
 	} else {
 		printf("sencd-server: Invalid command, 'start' is the only command you can run while not in a server environment");
 	}

@@ -1,5 +1,10 @@
 #include "crypto.h"
 
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#endif
+
 //--============
 // -- LOGIC
 //--============
@@ -97,7 +102,11 @@ int crypto_identity_load_or_create(CRYPTO_CONTEXT_T *ctx, const char *path) {
 	fwrite(ctx->public_key, 1, CRYPTO_PUBLIC_KEY_SIZE, out);
 	fwrite(ctx->private_key, 1, CRYPTO_PRIVATE_KEY_SIZE, out);
 	fclose(out);
+#ifdef _WIN32
+	_chmod(path, _S_IREAD | _S_IWRITE);
+#else
 	chmod(path, S_IRUSR | S_IWUSR);
+#endif
 
 	return 0;
 }
@@ -121,12 +130,20 @@ int crypto_trust_key_save(const char *path, const unsigned char key[CRYPTO_PUBLI
 
 	fwrite(key, 1, CRYPTO_PUBLIC_KEY_SIZE, f);
 	fclose(f);
+#ifdef _WIN32
+	_chmod(path, _S_IREAD | _S_IWRITE);
+#else
 	chmod(path, S_IRUSR | S_IWUSR);
+#endif
 	return 0;
 }
 
 int crypto_config_path(const char *filename, char *out_path, size_t out_size) {
 	const char *home = getenv("HOME");
+#ifdef _WIN32
+	if (home == NULL || home[0] == '\0')
+		home = getenv("USERPROFILE");
+#else
 	if (home == NULL || home[0] == '\0') {
 		struct passwd *pw = getpwuid(getuid());
 		if (pw == NULL) {
@@ -135,12 +152,22 @@ int crypto_config_path(const char *filename, char *out_path, size_t out_size) {
 		}
 		home = pw->pw_dir;
 	}
+#endif
+
+	if (home == NULL || home[0] == '\0') {
+		log_msg(ERROR_MSG, OTHER_RT, "Could not determine home directory");
+		return 1;
+	}
 
 	char dir[PATH_MAX];
 	if (snprintf(dir, sizeof(dir), "%s/%s", home, SENCD_CONFIG_DIRNAME) >= (int)sizeof(dir))
 		return 1;
 
+#ifdef _WIN32
+	if (_mkdir(dir) != 0 && errno != EEXIST) {
+#else
 	if (mkdir(dir, S_IRWXU) != 0 && errno != EEXIST) {
+#endif
 		log_msg(ERROR_MSG, OTHER_RT, "Failed to create config directory");
 		return 1;
 	}

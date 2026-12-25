@@ -7,8 +7,8 @@
 int session_manager_init(SESSION_MANAGER_T *manager) {
 	memset(manager->sessions, 0, sizeof(manager->sessions));
 	manager->session_count = 0;
-	pthread_mutex_init(&manager->lock, NULL);
-	manager->udp_socket = -1;
+	thread_mutex_init(&manager->lock);
+	manager->udp_socket = SENCD_INVALID_SOCKET;
 	memset(&manager->identity, 0, sizeof(manager->identity));
 
 	char path[PATH_MAX];
@@ -29,7 +29,7 @@ int session_manager_init(SESSION_MANAGER_T *manager) {
 }
 
 SESSION_T *session_manager_connect(SESSION_MANAGER_T *manager,
-		SESSION_ROLE_T role, int socket,
+		SESSION_ROLE_T role, socket_t socket,
 		const char *ip) {
 	SESSION_T *session = malloc(sizeof(*session));
 
@@ -57,7 +57,7 @@ SESSION_T *session_manager_connect(SESSION_MANAGER_T *manager,
 }
 
 void session_manager_disconnect_all(SESSION_MANAGER_T *manager) {
-	pthread_mutex_lock(&manager->lock);
+	thread_mutex_lock(&manager->lock);
 
 	for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
 		SESSION_T *session = manager->sessions[i];
@@ -81,14 +81,14 @@ void session_manager_disconnect_all(SESSION_MANAGER_T *manager) {
 	}
 
 	manager->session_count = 0;
-	pthread_mutex_unlock(&manager->lock);
+	thread_mutex_unlock(&manager->lock);
 
 	tun_close(manager->tun);
 	manager->tun = NULL;
 }
 
 int session_manager_add(SESSION_MANAGER_T *manager, SESSION_T *session) {
-	pthread_mutex_lock(&manager->lock);
+	thread_mutex_lock(&manager->lock);
 
 	for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
 		if (manager->sessions[i] == NULL) {
@@ -96,18 +96,18 @@ int session_manager_add(SESSION_MANAGER_T *manager, SESSION_T *session) {
 			manager->sessions[i] = session;
 			manager->session_count++;
 
-			pthread_mutex_unlock(&manager->lock);
+			thread_mutex_unlock(&manager->lock);
 			return 0;
 		}
 	}
 
-	pthread_mutex_unlock(&manager->lock);
+	thread_mutex_unlock(&manager->lock);
 
 	return 1;
 }
 
 int session_manager_remove(SESSION_MANAGER_T *manager, uint64_t session_id) {
-	pthread_mutex_lock(&manager->lock);
+	thread_mutex_lock(&manager->lock);
 
 	for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
 		SESSION_T *session = manager->sessions[i];
@@ -118,42 +118,42 @@ int session_manager_remove(SESSION_MANAGER_T *manager, uint64_t session_id) {
 			manager->sessions[i] = NULL;
 			manager->session_count--;
 
-			pthread_mutex_unlock(&manager->lock);
+			thread_mutex_unlock(&manager->lock);
 			return 0;
 		}
 	}
 
-	pthread_mutex_unlock(&manager->lock);
+	thread_mutex_unlock(&manager->lock);
 
 	return 1;
 }
 
 SESSION_T *session_manager_get(SESSION_MANAGER_T *manager,
 		uint64_t session_id) {
-	pthread_mutex_lock(&manager->lock);
+	thread_mutex_lock(&manager->lock);
 
 	for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
 		SESSION_T *session = manager->sessions[i];
 		if (session != NULL && session->session_id == session_id) {
-			pthread_mutex_unlock(&manager->lock);
+			thread_mutex_unlock(&manager->lock);
 			return session;
 		}
 	}
 
-	pthread_mutex_unlock(&manager->lock);
+	thread_mutex_unlock(&manager->lock);
 
 	return NULL;
 }
 
 int session_manager_udp_bind(SESSION_MANAGER_T *manager, uint16_t port) {
 	manager->udp_socket = socket(AF_INET, SOCK_DGRAM, 0);
-	if (manager->udp_socket < 0) {
+	if (!platform_socket_valid(manager->udp_socket)) {
 		log_msg(ERROR_MSG, SERVER_RT, "Failed to create UDP tunnel socket");
 		return 1;
 	}
 
 	int opt = 1;
-	setsockopt(manager->udp_socket, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+	setsockopt(manager->udp_socket, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
 
 	struct sockaddr_in addr = {0};
 	addr.sin_family = AF_INET;
@@ -162,8 +162,8 @@ int session_manager_udp_bind(SESSION_MANAGER_T *manager, uint16_t port) {
 
 	if (bind(manager->udp_socket, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
 		log_msg(ERROR_MSG, SERVER_RT, "Failed to bind UDP tunnel socket");
-		close(manager->udp_socket);
-		manager->udp_socket = -1;
+		platform_socket_close(manager->udp_socket);
+		manager->udp_socket = SENCD_INVALID_SOCKET;
 		return 1;
 	}
 
@@ -184,15 +184,15 @@ void *session_manager_udp_listener(void *arg) {
 
 	SESSION_MANAGER_T *manager = (SESSION_MANAGER_T *)arg;
 
-	while (manager->udp_socket >= 0) {
+	while (platform_socket_valid(manager->udp_socket)) {
 		fd_set readfds;
 		FD_ZERO(&readfds);
 		FD_SET(manager->udp_socket, &readfds);
 		struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
 
-		int ready = select(manager->udp_socket + 1, &readfds, NULL, NULL, &timeout);
+		int ready = select(SENCD_SELECT_NFDS(manager->udp_socket), &readfds, NULL, NULL, &timeout);
 
-		if (manager->udp_socket < 0)
+		if (!platform_socket_valid(manager->udp_socket))
 			break;
 		if (ready <= 0)
 			continue;
@@ -200,7 +200,7 @@ void *session_manager_udp_listener(void *arg) {
 		struct sockaddr_in from = {0};
 		socklen_t from_len = sizeof(from);
 
-		ssize_t received = recvfrom(manager->udp_socket, buffer, TUNNEL_PACKET_MAX_SIZE, 0,
+		ssize_t received = recvfrom(manager->udp_socket, (char *)buffer, TUNNEL_PACKET_MAX_SIZE, 0,
 				(struct sockaddr *)&from, &from_len);
 		if (received <= 0)
 			continue;
@@ -213,10 +213,10 @@ void *session_manager_udp_listener(void *arg) {
 		if (session == NULL)
 			continue;
 
-		pthread_mutex_lock(&manager->lock);
+		thread_mutex_lock(&manager->lock);
 		session->udp.peer_addr = from;
 		session->udp.peer_known = 1;
-		pthread_mutex_unlock(&manager->lock);
+		thread_mutex_unlock(&manager->lock);
 
 		unsigned long long plaintext_len = 0;
 		if (tunnel_packet_decode(buffer, (size_t)received, &session->crypto,
@@ -260,16 +260,10 @@ void *session_manager_tun_sender(void *arg) {
 		return NULL;
 	}
 
-	int tun_fd = tun_get_fd(manager->tun);
-	while (manager->udp_socket >= 0) {
-		fd_set readfds;
-		FD_ZERO(&readfds);
-		FD_SET(tun_fd, &readfds);
-		struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
+	while (platform_socket_valid(manager->udp_socket)) {
+		int ready = tun_wait_readable(manager->tun, 1000);
 
-		int ready = select(tun_fd + 1, &readfds, NULL, NULL, &timeout);
-
-		if (manager->udp_socket < 0)
+		if (!platform_socket_valid(manager->udp_socket))
 			break;
 		if (ready <= 0)
 			continue;
@@ -283,7 +277,7 @@ void *session_manager_tun_sender(void *arg) {
 			continue;
 
 		uint8_t dest_octet = raw[19];
-		pthread_mutex_lock(&manager->lock);
+		thread_mutex_lock(&manager->lock);
 		SESSION_T *target = NULL;
 		for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
 			SESSION_T *s = manager->sessions[i];
@@ -295,7 +289,7 @@ void *session_manager_tun_sender(void *arg) {
 		}
 
 		if (target == NULL) {
-			pthread_mutex_unlock(&manager->lock);
+			thread_mutex_unlock(&manager->lock);
 			continue;
 		}
 
@@ -307,12 +301,12 @@ void *session_manager_tun_sender(void *arg) {
 				.plaintext = compressed,
 				.plaintext_len = compressed_len
 				}, &target->crypto, encoded, &encoded_len);
-		pthread_mutex_unlock(&manager->lock);
+		thread_mutex_unlock(&manager->lock);
 
 		if (encode_result != 0)
 			continue;
 
-		sendto(manager->udp_socket, encoded, encoded_len, 0,
+		sendto(manager->udp_socket, (const char *)encoded, (int)encoded_len, 0,
 				(struct sockaddr *)&peer, sizeof(peer));
 	}
 

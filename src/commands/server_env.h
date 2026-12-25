@@ -8,7 +8,6 @@
 #ifndef SERVER_ENV_H
 #define SERVER_ENV_H
 
-#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -18,6 +17,8 @@
 #include "../server/serverinit/idle.h"
 
 #include "../sessions/session_manager.h"
+#include "../shared/platform.h"
+#include "../shared/thread.h"
 
 //--============
 // -- CONSTS

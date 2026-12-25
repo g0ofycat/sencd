@@ -18,14 +18,14 @@ static uint64_t generate_session_id() {
 
 void session_init(SESSION_T *session, SESSION_ROLE_T role) {
 	memset(session, 0, sizeof(*session));
-	session->socket = -1;
+	session->socket = SENCD_INVALID_SOCKET;
 	session->state = SESSION_DISCONNECTED;
 	session->role = role;
 
 	crypto_context_init(&session->crypto);
 }
 
-int session_create(SESSION_T *session, SESSION_ROLE_T role, int socket,
+int session_create(SESSION_T *session, SESSION_ROLE_T role, socket_t socket,
 		const char *ip, const CRYPTO_CONTEXT_T *identity,
 		const unsigned char *trusted_peer_key) {
 	session_init(session, role);
@@ -53,13 +53,13 @@ int session_create(SESSION_T *session, SESSION_ROLE_T role, int socket,
 }
 
 void session_destroy(SESSION_T *session) {
-	if (session->socket >= 0)
-		close(session->socket);
+	if (platform_socket_valid(session->socket))
+		platform_socket_close(session->socket);
 
 	udp_tunnel_close(&session->udp);
 
 	memset(session, 0, sizeof(*session));
-	session->socket = -1;
+	session->socket = SENCD_INVALID_SOCKET;
 	session->state = SESSION_DISCONNECTED;
 }
 

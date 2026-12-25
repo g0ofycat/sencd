@@ -9,14 +9,14 @@
 /// @param *buffer
 /// @param length
 /// @return int: success bool
-static int send_all(int socket, const void *buffer, size_t length);
+static int send_all(socket_t socket, const void *buffer, size_t length);
 
 /// @brief recv all data from socket to buffer
 /// @param socket
 /// @param *buffer
 /// @param length
 /// @return int: success bool
-static int recv_all(int socket, void *buffer, size_t length);
+static int recv_all(socket_t socket, void *buffer, size_t length);
 
 //--============
 // -- LOGIC
@@ -29,7 +29,7 @@ void packet_destroy(PACKET *packet) {
 	memset(packet, 0, sizeof(*packet));
 }
 
-int packet_send(int socket, PACKET *packet) {
+int packet_send(socket_t socket, PACKET *packet) {
 	PACKET_HEADER header = {.payload_length =
 		htonl(packet->header.payload_length),
 		.version = packet->header.version,
@@ -58,7 +58,7 @@ int packet_send(int socket, PACKET *packet) {
 	return 0;
 }
 
-int packet_receive(int socket, PACKET *packet) {
+int packet_receive(socket_t socket, PACKET *packet) {
 	PACKET_HEADER header;
 
 	packet_destroy(packet);
@@ -138,31 +138,31 @@ PACKET packet_construct(PACKET_CONSTRUCTOR_T data) {
 // -- INTERNAL
 //--============
 
-static int send_all(int socket, const void *buffer, size_t length) {
+static int send_all(socket_t socket, const void *buffer, size_t length) {
 	size_t total_sent = 0;
 	while (total_sent < length) {
-		ssize_t sent =
-			send(socket, (char *)buffer + total_sent, length - total_sent, 0);
+		int sent = send(socket, (const char *)buffer + total_sent,
+				(int)(length - total_sent), 0);
 
 		if (sent <= 0)
 			return -1;
 
-		total_sent += sent;
+		total_sent += (size_t)sent;
 	}
 
 	return 0;
 }
 
-static int recv_all(int socket, void *buffer, size_t length) {
+static int recv_all(socket_t socket, void *buffer, size_t length) {
 	size_t total_received = 0;
 	while (total_received < length) {
-		ssize_t received = recv(socket, (char *)buffer + total_received,
-				length - total_received, 0);
+		int received = recv(socket, (char *)buffer + total_received,
+				(int)(length - total_received), 0);
 
 		if (received <= 0)
 			return -1;
 
-		total_received += received;
+		total_received += (size_t)received;
 	}
 
 	return 0;

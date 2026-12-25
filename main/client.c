@@ -33,7 +33,12 @@ int main(int argc, char *argv[]) {
 				// "-    sout <argv='n'> [Show the last 'n' messages based on the server's output]\n"
 				// "-    rcontrol <argv='SERVER PASSWORD SET USING setpwd'> [Remotely control the current server, if any]\n");
 	} else if (strcmp(argv[1], "connect") == 0) {
+		if (platform_socket_init() != 0) {
+			fprintf(stderr, "sencd-client: Failed to initialize networking\n");
+			return 1;
+		}
 		start_client_environment(argc, argv);
+		platform_socket_cleanup();
 	} else {
 		printf("sencd-client: Invalid command, 'connect' is the only commands you can run while not in a client environment");
 	}

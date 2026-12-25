@@ -8,13 +8,11 @@
 #ifndef UDP_TUNNEL_H
 #define UDP_TUNNEL_H
 
-#include <arpa/inet.h>
-
 #include <stdint.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "../debug/logs.h"
+#include "../shared/platform.h"
 
 //--============
 // -- TYPEDEFS
@@ -23,7 +21,7 @@
 typedef struct {
 	struct sockaddr_in peer_addr;
 	uint64_t session_id;
-	int socket;
+	socket_t socket;
 	uint8_t peer_known;
 } UDP_TUNNEL_T;
 

@@ -10,6 +10,7 @@
 #include <sys/ioctl.h>
 #include <linux/if.h>
 #include <linux/if_tun.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
 
@@ -133,8 +134,20 @@ ssize_t tun_write(TUN_DEVICE_T *dev, const uint8_t *buffer, size_t length) {
 	return write(dev->fd, buffer, length);
 }
 
-int tun_get_fd(TUN_DEVICE_T *dev) {
-	return dev->fd;
+int tun_wait_readable(TUN_DEVICE_T *dev, int timeout_ms) {
+	if (dev == NULL || dev->fd < 0)
+		return -1;
+
+	fd_set readfds;
+	FD_ZERO(&readfds);
+	FD_SET(dev->fd, &readfds);
+
+	struct timeval timeout = {
+		.tv_sec = timeout_ms / 1000,
+		.tv_usec = (timeout_ms % 1000) * 1000,
+	};
+
+	return select(dev->fd + 1, &readfds, NULL, NULL, &timeout);
 }
 
 void tun_close(TUN_DEVICE_T *dev) {

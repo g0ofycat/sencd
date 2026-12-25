@@ -12,16 +12,19 @@
 
 #include <errno.h>
 #include <limits.h>
-#include <pwd.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-
 #include <sys/stat.h>
 
+#ifndef _WIN32
+#include <pwd.h>
+#include <unistd.h>
+#endif
+
 #include "../../debug/logs.h"
+#include "../platform.h"
 
 //--============
 // -- CONSTS

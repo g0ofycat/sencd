@@ -38,7 +38,7 @@ static const int command_count = sizeof(commands) / sizeof(commands[0]);
 static void execute_command(char *input) {
 	for (int i = 0; i < command_count; i++) {
 		if (strcmp(input, commands[i].command) == 0) {
-			commands[i].function();
+			commands[i].function(commands[i].argv);
 			return;
 		}
 	}
@@ -94,15 +94,9 @@ static void *client_tun_sender(void *arg) {
 	}
 
 	CLIENT_T *client = (CLIENT_T *)arg;
-	int tun_fd = tun_get_fd(client->tun);
 
 	while (client->session.state == SESSION_ESTABLISHED && client->session.udp.socket >= 0) {
-		fd_set readfds;
-		FD_ZERO(&readfds);
-		FD_SET(tun_fd, &readfds);
-		struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
-
-		int ready = select(tun_fd + 1, &readfds, NULL, NULL, &timeout);
+		int ready = tun_wait_readable(client->tun, 1000);
 
 		if (client->session.state != SESSION_ESTABLISHED || client->session.udp.socket < 0)
 			break;
@@ -127,7 +121,7 @@ static void *client_tun_sender(void *arg) {
 			continue;
 		}
 
-		send(client->session.udp.socket, encoded, encoded_len, 0);
+		send(client->session.udp.socket, (const char *)encoded, (int)encoded_len, 0);
 	}
 
 	free(raw);
@@ -158,14 +152,14 @@ static void *client_udp_receiver(void *arg) {
 		FD_SET(client->session.udp.socket, &readfds);
 		struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
 
-		int ready = select(client->session.udp.socket + 1, &readfds, NULL, NULL, &timeout);
+		int ready = select(SENCD_SELECT_NFDS(client->session.udp.socket), &readfds, NULL, NULL, &timeout);
 
 		if (client->session.state != SESSION_ESTABLISHED || client->session.udp.socket < 0)
 			break;
 		if (ready <= 0)
 			continue;
 
-		ssize_t received = recv(client->session.udp.socket, buffer, TUNNEL_PACKET_MAX_SIZE, 0);
+		ssize_t received = recv(client->session.udp.socket, (char *)buffer, TUNNEL_PACKET_MAX_SIZE, 0);
 		if (received <= 0)
 			continue;
 
@@ -213,13 +207,13 @@ static void *client_listener(void *arg) {
 			log_msg(SUCCESS_MSG, CLIENT_RT, "Secure session created, now starting UDP tunnel...");
 
 			if (udp_tunnel_client_open(&data->client->session.udp, data->ip, data->port) == 0) {
-				pthread_t udp_receiver;
-				pthread_create(&udp_receiver, NULL, client_udp_receiver, data->client);
-				pthread_detach(udp_receiver);
+				thread_t udp_receiver;
+				thread_create(&udp_receiver, client_udp_receiver, data->client);
+				thread_detach(udp_receiver);
 
-				pthread_t tun_sender;
-				pthread_create(&tun_sender, NULL, client_tun_sender, data->client);
-				pthread_detach(tun_sender);
+				thread_t tun_sender;
+				thread_create(&tun_sender, client_tun_sender, data->client);
+				thread_detach(tun_sender);
 			} else {
 				log_msg(ERROR_MSG, CLIENT_RT, "Failed to open UDP tunnel");
 				data->connection_status = 1;
@@ -254,7 +248,7 @@ void start_client_environment(int argc, char *argv[]) {
 		return;
 	}
 
-	pthread_t listener;
+	thread_t listener;
 
 	CLIENT_THREAD_DATA data = {
 		.client = &client,
@@ -278,15 +272,15 @@ void start_client_environment(int argc, char *argv[]) {
 		return;
 	}
 
-	pthread_create(&listener, NULL, client_listener, &data);
-	pthread_join(listener, NULL);
+	thread_create(&listener, client_listener, &data);
+	thread_join(listener, NULL);
 
 	if (data.connection_status != 0)
 		return;
 
-	pthread_t receiver;
-	pthread_create(&receiver, NULL, client_receiver, &client);
-	pthread_detach(receiver);
+	thread_t receiver;
+	thread_create(&receiver, client_receiver, &client);
+	thread_detach(receiver);
 
 	char input[256];
 
@@ -294,6 +288,13 @@ void start_client_environment(int argc, char *argv[]) {
 	fflush(stdout);
 
 	while (!should_exit) {
+#ifdef _WIN32
+		DWORD wait = WaitForSingleObject(GetStdHandle(STD_INPUT_HANDLE), 1000);
+		if (should_exit)
+			break;
+		if (wait != WAIT_OBJECT_0)
+			continue;
+#else
 		fd_set readfds;
 		FD_ZERO(&readfds);
 		FD_SET(STDIN_FILENO, &readfds);
@@ -306,6 +307,7 @@ void start_client_environment(int argc, char *argv[]) {
 
 		if (ready <= 0)
 			continue;
+#endif
 
 		if (fgets(input, sizeof(input), stdin) == NULL)
 			break;

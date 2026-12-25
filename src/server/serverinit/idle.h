@@ -9,10 +9,12 @@
 #define IDLE_H
 
 #include <stdio.h>
-#include <termios.h>
-#include <unistd.h>
 
 #include "../../commands/utility/clear.h"
+
+#ifdef _WIN32
+#include <conio.h>
+#endif
 
 //--============
 // -- CONSTS

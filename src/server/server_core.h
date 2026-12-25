@@ -8,13 +8,11 @@
 #ifndef CORE_SERVER_H
 #define CORE_SERVER_H
 
-#include <arpa/inet.h>
-
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "../debug/logs.h"
+#include "../shared/platform.h"
 
 //--============
 // -- CONSTS
@@ -27,7 +25,7 @@
 //--============
 
 typedef struct {
-	int socket;
+	socket_t socket;
 	int running;
 	uint16_t port;
 } SERVER_T;
@@ -49,8 +47,8 @@ int server_start(SERVER_T *server, uint16_t port);
 /// @param *server
 /// @param *client_ip_out
 /// @param client_ip_size
-/// @return int: success bool
-int server_accept(SERVER_T *server, char *client_ip_out, size_t client_ip_size);
+/// @return socket_t: accepted socket, or SENCD_INVALID_SOCKET on failure
+socket_t server_accept(SERVER_T *server, char *client_ip_out, size_t client_ip_size);
 
 /// @brief shutdown server and disconnect all clients
 /// @param *server

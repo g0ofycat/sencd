@@ -22,10 +22,10 @@ static int server_listen(SERVER_T *server);
 /// @brief socket cleanup on failure
 /// @param *server
 static void server_cleanup(SERVER_T *server) {
-	if (server->socket >= 0)
-		close(server->socket);
+	if (platform_socket_valid(server->socket))
+		platform_socket_close(server->socket);
 
-	server->socket = -1;
+	server->socket = SENCD_INVALID_SOCKET;
 	server->running = 0;
 }
 
@@ -35,7 +35,7 @@ static void server_cleanup(SERVER_T *server) {
 
 void server_init(SERVER_T *server) {
 	memset(server, 0, sizeof(*server));
-	server->socket = -1;
+	server->socket = SENCD_INVALID_SOCKET;
 }
 
 int server_start(SERVER_T *server, uint16_t port) {
@@ -70,16 +70,16 @@ int server_start(SERVER_T *server, uint16_t port) {
 	return 0;
 }
 
-int server_accept(SERVER_T *server, char *client_ip_out, size_t client_ip_size) {
+socket_t server_accept(SERVER_T *server, char *client_ip_out, size_t client_ip_size) {
 	struct sockaddr_in client_addr = {0};
 	socklen_t client_len = sizeof(client_addr);
 
-	int client_socket = accept(server->socket, (struct sockaddr *)&client_addr, &client_len);
+	socket_t client_socket = accept(server->socket, (struct sockaddr *)&client_addr, &client_len);
 
-	if (client_socket < 0) {
+	if (!platform_socket_valid(client_socket)) {
 		log_msg(ERROR_MSG, SERVER_RT, "Failed to accept client");
 		perror("accept");
-		return -1;
+		return SENCD_INVALID_SOCKET;
 	}
 
 	if (inet_ntop(AF_INET, &client_addr.sin_addr, client_ip_out, client_ip_size) == NULL) {
@@ -113,7 +113,7 @@ int server_shutdown(SERVER_T *server) {
 static int server_create_socket(SERVER_T *server) {
 	server->socket = socket(AF_INET, SOCK_STREAM, 0);
 
-	if (server->socket < 0) {
+	if (!platform_socket_valid(server->socket)) {
 		log_msg(ERROR_MSG, SERVER_RT, "Failed to create socket");
 		perror("socket");
 		server_cleanup(server);
@@ -122,7 +122,7 @@ static int server_create_socket(SERVER_T *server) {
 
 	int opt = 1;
 
-	if (setsockopt(server->socket, SOL_SOCKET, SO_REUSEADDR, &opt,
+	if (setsockopt(server->socket, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt,
 				sizeof(opt)) < 0) {
 		log_msg(ERROR_MSG, SERVER_RT, "Failed to set SO_REUSEADDR");
 		perror("setsockopt");
