@@ -9,6 +9,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -153,6 +154,26 @@ static int tun_assign_address(WINTUN_ADAPTER_HANDLE adapter, const TUN_CONFIG_T 
 	DWORD result = CreateUnicastIpAddressEntry(&row);
 	if (result != NO_ERROR && result != ERROR_OBJECT_ALREADY_EXISTS) {
 		log_msg(ERROR_MSG, OTHER_RT, "Could not assign TUN IPv4 address");
+		return 1;
+	}
+
+	MIB_IPINTERFACE_ROW ifrow;
+	InitializeIpInterfaceEntry(&ifrow);
+	ifrow.Family = AF_INET;
+	ifrow.InterfaceLuid = row.InterfaceLuid;
+	DWORD get_result = GetIpInterfaceEntry(&ifrow);
+	if (get_result == NO_ERROR) {
+		ifrow.NlMtu = TUN_INTERFACE_MTU;
+		ifrow.SitePrefixLength = 0;
+		DWORD set_result = SetIpInterfaceEntry(&ifrow);
+		if (set_result != NO_ERROR) {
+			log_msg(ERROR_MSG, OTHER_RT, "Could not set TUN MTU (Windows error %lu)",
+					(unsigned long)set_result);
+			return 1;
+		}
+	} else {
+		log_msg(ERROR_MSG, OTHER_RT, "Could not query TUN interface for MTU (Windows error %lu)",
+				(unsigned long)get_result);
 		return 1;
 	}
 

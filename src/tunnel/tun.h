@@ -28,6 +28,10 @@ typedef SSIZE_T ssize_t;
 #define SERVER_TUN_INTERFACE_NAME "sencd0"
 #define CLIENT_TUN_INTERFACE_NAME "sencd1"
 
+// Conservative MTU: 1500 (path) - 20 (IPv4) - 8 (UDP) - 16 (tunnel header)
+// - 16 (AEAD tag) - 5 (compression header) - 55 (safety margin) = 1380.
+#define TUN_INTERFACE_MTU 1380
+
 //--============
 // -- TYPEDEFS
 //--============

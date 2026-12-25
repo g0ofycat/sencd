@@ -69,6 +69,13 @@ static int tun_assign_address(const char *ifname, const TUN_CONFIG_T *config) {
 		return 1;
 	}
 
+	ifr.ifr_mtu = TUN_INTERFACE_MTU;
+	if (ioctl(sock, SIOCSIFMTU, &ifr) < 0) {
+		log_msg(ERROR_MSG, OTHER_RT, "Failed to set TUN MTU");
+		close(sock);
+		return 1;
+	}
+
 	if (ioctl(sock, SIOCGIFFLAGS, &ifr) < 0) {
 		log_msg(ERROR_MSG, OTHER_RT, "Failed to read TUN interface flags");
 		close(sock);
@@ -125,12 +132,10 @@ TUN_DEVICE_T *tun_open(const TUN_CONFIG_T *config) {
 }
 
 ssize_t tun_read(TUN_DEVICE_T *dev, uint8_t *buffer, size_t buffer_size) {
-	log_msg(INFO_MSG, OTHER_RT, "Read packet from tunnel %s", dev);
 	return read(dev->fd, buffer, buffer_size);
 }
 
 ssize_t tun_write(TUN_DEVICE_T *dev, const uint8_t *buffer, size_t length) {
-	log_msg(INFO_MSG, OTHER_RT, "Wrote packet to tunnel %s", dev);
 	return write(dev->fd, buffer, length);
 }
 
