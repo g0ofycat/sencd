@@ -13,8 +13,9 @@ static void cmd_disconnect(char **argv) {
 		return;
 	}
 
+	route_disable(&active_client->route);
 	session_destroy(&active_client->session);
-	active_client->connection.socket = -1;
+	active_client->connection.socket = SENCD_INVALID_SOCKET;
 	active_client->connection.state = CONNECTION_DISCONNECTED;
 
 	log_msg(SUCCESS_MSG, CLIENT_RT, "Disconnected from server");
@@ -207,6 +208,10 @@ static void *client_listener(void *arg) {
 			log_msg(SUCCESS_MSG, CLIENT_RT, "Secure session created, now starting UDP tunnel...");
 
 			if (udp_tunnel_client_open(&data->client->session.udp, data->ip, data->port) == 0) {
+				if (route_enable(&data->client->route, data->ip, CLIENT_TUN_INTERFACE_NAME,
+							SERVER_DEFAULT_VNI) != 0)
+					log_msg(WARN_MSG, CLIENT_RT, "Connected, but full-tunnel routing was not enabled");
+
 				thread_t udp_receiver;
 				thread_create(&udp_receiver, client_udp_receiver, data->client);
 				thread_detach(udp_receiver);
@@ -240,6 +245,7 @@ void start_client_environment(int argc, char *argv[]) {
 	connection_init(&client.connection);
 	session_init(&client.session, SESSION_CLIENT);
 
+	route_manager_init(&client.route);
 	memset(&client.identity, 0, sizeof(client.identity));
 	char identity_path[PATH_MAX];
 	if (crypto_config_path("client_identity.key", identity_path, sizeof(identity_path)) != 0 ||
@@ -322,6 +328,7 @@ void start_client_environment(int argc, char *argv[]) {
 		fflush(stdout);
 	}
 
+	route_disable(&client.route);
 	if (client.connection.state != CONNECTION_DISCONNECTED)
 		connection_disconnect(&client.connection);
 }

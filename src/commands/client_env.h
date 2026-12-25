@@ -19,6 +19,7 @@
 #include "../sessions/session_manager.h"
 #include "../shared/platform.h"
 #include "../shared/thread.h"
+#include "../tunnel/route.h"
 #include "../tunnel/tunnel_compress.h"
 
 //--============
@@ -47,6 +48,7 @@ typedef struct {
 	CRYPTO_CONTEXT_T identity;
 	CONNECTION_T connection;
 	TUN_DEVICE_T *tun;
+	ROUTE_MANAGER_T route;
 } CLIENT_T;
 
 typedef struct {
