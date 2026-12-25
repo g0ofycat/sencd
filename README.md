@@ -47,7 +47,10 @@ To persist these rules across reboots, install `iptables-persistent` (`sudo apt 
 
 ## Client Support
 
-sencd's client supports both Linux and Windows
+sencd's client supports both Linux and Windows. On Windows, run the client as
+Administrator to create the Wintun adapter and install full-tunnel routes. The
+Windows route setup keeps the server endpoint outside the tunnel and removes
+the routes it adds when the client disconnects.
 
 ## Basic Usage
 
@@ -95,4 +98,21 @@ I'm currently writing this in sencd's early stages of development. Implementing 
 
 ## Dependencies
 
-For both the server and client, this project uses **pkg-config** for managing all dependencies, **cJSON** for storing minimal data and configurations, **libsodium** for packet and data encryption, and **zstd** for data compression. Ensure you have everything installed before building the project. Alternatively, prebuilt executables can be found in the **Releases** section
+For both the server and client, this project uses **pkg-config**, **libsodium** for packet and data encryption, and **zstd** for data compression. Ensure you have these development dependencies installed before building the project. Alternatively, prebuilt executables can be found in the **Releases** section.
+
+### Windows ARM64 with MSYS2
+
+Install the native compiler and dependencies from the MSYS2 CLANGARM64 shell:
+
+```
+pacman -S --needed mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-ninja mingw-w64-clang-aarch64-pkgconf mingw-w64-clang-aarch64-libsodium mingw-w64-clang-aarch64-zstd
+```
+
+Then configure and build both executables with the included CMake preset:
+
+```
+cmake --preset windows-arm64-msys2
+cmake --build --preset windows-arm64-msys2
+```
+
+The build copies the libsodium and zstd runtime DLLs beside the executables. The Windows client and server also require Wintun: download it from the [official Wintun site](https://www.wintun.net/) and place `wintun/bin/arm64/wintun.dll` beside the executables.

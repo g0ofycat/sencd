@@ -8,6 +8,8 @@
 #ifndef PLATFORM_H
 #define PLATFORM_H
 
+#include <stdint.h>
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -75,5 +77,26 @@ static inline void platform_socket_cleanup(void) {
 #ifndef PATH_MAX
 #define PATH_MAX 4096
 #endif
+
+static inline uint32_t platform_htobe32(uint32_t value) {
+	return htonl(value);
+}
+
+static inline uint32_t platform_be32toh(uint32_t value) {
+	return ntohl(value);
+}
+
+static inline uint64_t platform_htobe64(uint64_t value) {
+	const uint16_t endian_probe = 1;
+	if (*(const uint8_t *)&endian_probe == 0)
+		return value;
+
+	return ((uint64_t)htonl((uint32_t)value) << 32) |
+		   htonl((uint32_t)(value >> 32));
+}
+
+static inline uint64_t platform_be64toh(uint64_t value) {
+	return platform_htobe64(value);
+}
 
 #endif

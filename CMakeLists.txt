@@ -6,9 +6,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(PkgConfig REQUIRED)
 
-pkg_check_modules(SODIUM REQUIRED libsodium)
-pkg_check_modules(CJSON REQUIRED libcjson)
-pkg_check_modules(ZSTD REQUIRED libzstd)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
+pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
 
 if (WIN32)
 	set(PLATFORM_SOURCES src/platform/windows/tun.c src/platform/windows/route.c)
@@ -48,13 +47,13 @@ target_include_directories(sencd-client PRIVATE
 	src/sessions
 	src/tunnel
 	${PLATFORM_INCLUDE_DIR}
-	${SODIUM_INCLUDE_DIRS}
-	${CJSON_INCLUDE_DIRS}
-	${ZSTD_INCLUDE_DIRS}
 )
 
-target_link_directories(sencd-client PRIVATE ${SODIUM_LIBRARY_DIRS} ${CJSON_LIBRARY_DIRS} ${ZSTD_LIBRARY_DIRS})
-target_link_libraries(sencd-client PRIVATE ${SODIUM_LIBRARIES} ${CJSON_LIBRARIES} ${ZSTD_LIBRARIES} ${PLATFORM_LIBS})
+target_link_libraries(sencd-client PRIVATE
+	PkgConfig::SODIUM
+	PkgConfig::ZSTD
+	${PLATFORM_LIBS}
+)
 
 add_executable(sencd-server
 	main/server.c
@@ -84,10 +83,29 @@ target_include_directories(sencd-server PRIVATE
 	src/sessions
 	src/tunnel
 	${PLATFORM_INCLUDE_DIR}
-	${SODIUM_INCLUDE_DIRS}
-	${CJSON_INCLUDE_DIRS}
-	${ZSTD_INCLUDE_DIRS}
 )
 
-target_link_directories(sencd-server PRIVATE ${SODIUM_LIBRARY_DIRS} ${CJSON_LIBRARY_DIRS} ${ZSTD_LIBRARY_DIRS})
-target_link_libraries(sencd-server PRIVATE ${SODIUM_LIBRARIES} ${CJSON_LIBRARIES} ${ZSTD_LIBRARIES} ${PLATFORM_LIBS})
+target_link_libraries(sencd-server PRIVATE
+	PkgConfig::SODIUM
+	PkgConfig::ZSTD
+	${PLATFORM_LIBS}
+)
+
+if (WIN32)
+	pkg_get_variable(SODIUM_PREFIX libsodium prefix)
+	pkg_get_variable(ZSTD_PREFIX libzstd prefix)
+	file(GLOB SODIUM_RUNTIME_DLLS "${SODIUM_PREFIX}/bin/libsodium*.dll")
+	file(GLOB ZSTD_RUNTIME_DLLS "${ZSTD_PREFIX}/bin/*zstd*.dll")
+	set(SENCD_RUNTIME_DLLS ${SODIUM_RUNTIME_DLLS} ${ZSTD_RUNTIME_DLLS})
+
+	if (SENCD_RUNTIME_DLLS)
+		foreach(target sencd-client sencd-server)
+			add_custom_command(TARGET ${target} POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different
+					${SENCD_RUNTIME_DLLS}
+					"$<TARGET_FILE_DIR:${target}>"
+				VERBATIM
+			)
+		endforeach()
+	endif()
+endif()

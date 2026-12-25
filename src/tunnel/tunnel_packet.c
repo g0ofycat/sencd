@@ -9,8 +9,8 @@ int tunnel_packet_encode(const TUNNEL_PACKET_ENCODE_T *in, CRYPTO_CONTEXT_T *ctx
 	if (in->plaintext_len > TUNNEL_PACKET_MAX_PLAINTEXT)
 		return 1;
 
-	uint64_t be_session_id = htobe64(in->session_id);
-	uint64_t be_counter = htobe64(in->counter);
+	uint64_t be_session_id = platform_htobe64(in->session_id);
+	uint64_t be_counter = platform_htobe64(in->counter);
 
 	memcpy(out_buffer, &be_session_id, sizeof(be_session_id));
 	memcpy(out_buffer + sizeof(be_session_id), &be_counter, sizeof(be_counter));
@@ -30,7 +30,7 @@ int tunnel_packet_peek_session_id(const unsigned char *buffer, size_t buffer_len
 
 	uint64_t be_session_id;
 	memcpy(&be_session_id, buffer, sizeof(be_session_id));
-	*session_id_out = be64toh(be_session_id);
+	*session_id_out = platform_be64toh(be_session_id);
 	return 0;
 }
 
@@ -42,7 +42,7 @@ int tunnel_packet_decode(const unsigned char *buffer, size_t buffer_len, CRYPTO_
 
 	uint64_t be_counter;
 	memcpy(&be_counter, buffer + sizeof(uint64_t), sizeof(be_counter));
-	uint64_t counter = be64toh(be_counter);
+	uint64_t counter = platform_be64toh(be_counter);
 
 	const unsigned char *ciphertext = buffer + TUNNEL_HEADER_SIZE;
 	size_t ciphertext_len = buffer_len - TUNNEL_HEADER_SIZE;

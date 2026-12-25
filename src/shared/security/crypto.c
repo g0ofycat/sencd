@@ -220,7 +220,7 @@ int crypto_derive_client_keys(CRYPTO_CONTEXT_T *ctx,
 static void crypto_build_nonce(uint64_t counter,
 		unsigned char nonce[crypto_aead_chacha20poly1305_ietf_NPUBBYTES]) {
 	memset(nonce, 0, crypto_aead_chacha20poly1305_ietf_NPUBBYTES);
-	uint64_t be_counter = htobe64(counter);
+	uint64_t be_counter = platform_htobe64(counter);
 	memcpy(nonce + (crypto_aead_chacha20poly1305_ietf_NPUBBYTES - sizeof(be_counter)),
 			&be_counter, sizeof(be_counter));
 }

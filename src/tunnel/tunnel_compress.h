@@ -8,11 +8,12 @@
 #ifndef TUNNEL_COMPRESS_H
 #define TUNNEL_COMPRESS_H
 
-#include <endian.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <zstd.h>
+
+#include "../shared/platform.h"
 
 //--============
 // -- CONSTS

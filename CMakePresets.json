@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-arm64-msys2",
+      "displayName": "Windows ARM64 (MSYS2 Clang)",
+      "description": "Configure with the native MSYS2 ARM64 compiler and libraries.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "environment": {
+        "PATH": "C:/msys64/clangarm64/bin;$penv{PATH}",
+        "PKG_CONFIG_PATH": "C:/msys64/clangarm64/lib/pkgconfig",
+        "PKG_CONFIG_LIBDIR": "C:/msys64/clangarm64/lib/pkgconfig"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "C:/msys64/clangarm64/bin/clang.exe",
+        "CMAKE_MAKE_PROGRAM": "C:/msys64/clangarm64/bin/ninja.exe",
+        "PKG_CONFIG_EXECUTABLE": "C:/msys64/clangarm64/bin/pkg-config.exe"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-arm64-msys2",
+      "configurePreset": "windows-arm64-msys2"
+    }
+  ]
+}

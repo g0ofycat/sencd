@@ -21,7 +21,7 @@ size_t tunnel_pipeline_compress(const uint8_t *raw, size_t raw_len,
 
 	if (compressed_len > 0 && compressed_len < raw_len) {
 		out_buffer[0] = TUNNEL_COMPRESS_FLAG_ZSTD;
-		uint32_t be_len = htobe32((uint32_t)raw_len);
+		uint32_t be_len = platform_htobe32((uint32_t)raw_len);
 		memcpy(out_buffer + 1, &be_len, sizeof(be_len));
 		return TUNNEL_COMPRESS_HEADER_SIZE + compressed_len;
 	}
@@ -54,7 +54,7 @@ size_t tunnel_pipeline_decompress(const uint8_t *in_buffer, size_t in_len,
 	if (flag == TUNNEL_COMPRESS_FLAG_ZSTD) {
 		uint32_t be_len;
 		memcpy(&be_len, in_buffer + 1, sizeof(be_len));
-		uint32_t original_len = be32toh(be_len);
+		uint32_t original_len = platform_be32toh(be_len);
 		if (original_len > out_capacity)
 			return 0;
 

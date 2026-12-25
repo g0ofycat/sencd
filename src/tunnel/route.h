@@ -24,6 +24,10 @@ typedef struct {
 	char original_dev[64];
 	char tunnel_ifname[64];
 	char tunnel_gateway[64];
+	uint32_t endpoint_if_index;
+	uint32_t tunnel_if_index;
+	uint32_t endpoint_route_metric;
+	uint8_t tunnel_route_mask;
 	int enabled;
 	int endpoint_via_gateway;
 } ROUTE_MANAGER_T;

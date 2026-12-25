@@ -8,7 +8,6 @@
 #ifndef TUNNEL_PACKET_H
 #define TUNNEL_PACKET_H
 
-#include <endian.h>
 #include <stddef.h>
 #include <stdint.h>
 
