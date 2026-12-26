@@ -33,10 +33,13 @@ SESSION_T *session_manager_connect(SESSION_MANAGER_T *manager,
 		const char *ip) {
 	SESSION_T *session = malloc(sizeof(*session));
 
-	if (session == NULL)
+	if (session == NULL) {
+		platform_socket_close(socket);
 		return NULL;
+	}
 
 	if (session_create(session, role, socket, ip, &manager->identity, NULL) != 0) {
+		platform_socket_close(socket);
 		free(session);
 		return NULL;
 	}
@@ -49,7 +52,6 @@ SESSION_T *session_manager_connect(SESSION_MANAGER_T *manager,
 
 	if (session_server_connect(session) != 0) {
 		session_manager_remove(manager, session->session_id);
-		free(session);
 		return NULL;
 	}
 

@@ -1,13 +1,24 @@
 #include "server_env.h"
 
 #include <errno.h>
+#include <signal.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 //--============
 // -- COMMANDS
 //--============
 
 static SERVER_T *active_server = NULL;
-static volatile int shutdown_requested = 0;
+static volatile sig_atomic_t shutdown_requested = 0;
+
+static void handle_shutdown_signal(int sig) {
+	(void)sig;
+	shutdown_requested = 1;
+}
 
 static void cmd_shutdown(char **argv) {
 	force_logs = 1;
@@ -80,13 +91,11 @@ static void *server_listener(void *arg) {
 		if (!platform_socket_valid(client))
 			continue;
 
-		if (session_manager_connect(
-					listener->session_manager,
-					SESSION_SERVER,
-					client,
-					client_ip) == NULL) {
-			platform_socket_close(client);
-		}
+		session_manager_connect(
+				listener->session_manager,
+				SESSION_SERVER,
+				client,
+				client_ip);
 	}
 
 	return NULL;
@@ -148,12 +157,26 @@ void start_server_environment(int argc, char *argv[]) {
 
 	char input[256];
 
+	signal(SIGINT, handle_shutdown_signal);
+	signal(SIGTERM, handle_shutdown_signal);
+
 	while (!shutdown_requested) {
 		printf(SHELL_PREFIX);
 		fflush(stdout);
 
-		if (fgets(input, sizeof(input), stdin) == NULL)
+		if (fgets(input, sizeof(input), stdin) == NULL) {
+			if (shutdown_requested)
+				break;
+			/* No controlling terminal / stdin closed: run as daemon until signaled. */
+			while (!shutdown_requested) {
+#ifdef _WIN32
+				Sleep(1000);
+#else
+				sleep(1);
+#endif
+			}
 			break;
+		}
 
 		input[strcspn(input, "\n")] = 0;
 		execute_command(input);
