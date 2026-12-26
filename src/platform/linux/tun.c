@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,6 +112,10 @@ TUN_DEVICE_T *tun_open(const TUN_CONFIG_T *config) {
 		return NULL;
 	}
 
+	int flags = fcntl(fd, F_GETFL, 0);
+	if (flags >= 0)
+		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
 	if (tun_assign_address(ifr.ifr_name, config) != 0) {
 		close(fd);
 		return NULL;
@@ -132,7 +137,10 @@ TUN_DEVICE_T *tun_open(const TUN_CONFIG_T *config) {
 }
 
 ssize_t tun_read(TUN_DEVICE_T *dev, uint8_t *buffer, size_t buffer_size) {
-	return read(dev->fd, buffer, buffer_size);
+	ssize_t n = read(dev->fd, buffer, buffer_size);
+	if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+		return 0;
+	return n;
 }
 
 ssize_t tun_write(TUN_DEVICE_T *dev, const uint8_t *buffer, size_t length) {

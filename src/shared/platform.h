@@ -76,6 +76,7 @@ static inline int platform_socket_alive(socket_t socket) {
 #else
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -117,6 +118,18 @@ static inline int platform_socket_alive(socket_t socket) {
 	return 0;
 }
 #endif
+
+static inline int platform_socket_set_nonblocking(socket_t socket) {
+#ifdef _WIN32
+	u_long mode = 1;
+	return ioctlsocket(socket, FIONBIO, &mode);
+#else
+	int flags = fcntl(socket, F_GETFL, 0);
+	if (flags < 0)
+		return -1;
+	return fcntl(socket, F_SETFL, flags | O_NONBLOCK);
+#endif
+}
 
 #ifdef _WIN32
 #define SENCD_SELECT_NFDS(socket) 0

@@ -170,6 +170,11 @@ int session_manager_udp_bind(SESSION_MANAGER_T *manager, uint16_t port) {
 	int opt = 1;
 	setsockopt(manager->udp_socket, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
 
+	int buf = 4 * 1024 * 1024;
+	setsockopt(manager->udp_socket, SOL_SOCKET, SO_RCVBUF, (const char *)&buf, sizeof(buf));
+	setsockopt(manager->udp_socket, SOL_SOCKET, SO_SNDBUF, (const char *)&buf, sizeof(buf));
+	platform_socket_set_nonblocking(manager->udp_socket);
+
 	struct sockaddr_in addr = {0};
 	addr.sin_family = AF_INET;
 	addr.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -212,49 +217,59 @@ void *session_manager_udp_listener(void *arg) {
 		if (ready <= 0)
 			continue;
 
-		struct sockaddr_in from = {0};
-		socklen_t from_len = sizeof(from);
+		while (platform_socket_valid(manager->udp_socket)) {
+			struct sockaddr_in from = {0};
+			socklen_t from_len = sizeof(from);
 
-		ssize_t received = recvfrom(manager->udp_socket, (char *)buffer, TUNNEL_PACKET_MAX_SIZE, 0,
-				(struct sockaddr *)&from, &from_len);
-		if (received <= 0)
-			continue;
-
-		uint64_t session_id;
-		if (tunnel_packet_peek_session_id(buffer, (size_t)received, &session_id) != 0)
-			continue;
-
-		thread_mutex_lock(&manager->lock);
-		SESSION_T *session = NULL;
-		for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
-			SESSION_T *candidate = manager->sessions[i];
-			if (candidate != NULL && candidate->session_id == session_id &&
-					candidate->state == SESSION_ESTABLISHED) {
-				session = candidate;
+			ssize_t received = recvfrom(manager->udp_socket, (char *)buffer, TUNNEL_PACKET_MAX_SIZE, 0,
+					(struct sockaddr *)&from, &from_len);
+			if (received <= 0) {
+#ifdef _WIN32
+				if (received < 0 && WSAGetLastError() == WSAEWOULDBLOCK)
+					break;
+#else
+				if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+					break;
+#endif
 				break;
 			}
-		}
-		if (session == NULL) {
+
+			uint64_t session_id;
+			if (tunnel_packet_peek_session_id(buffer, (size_t)received, &session_id) != 0)
+				continue;
+
+			thread_mutex_lock(&manager->lock);
+			SESSION_T *session = NULL;
+			for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
+				SESSION_T *candidate = manager->sessions[i];
+				if (candidate != NULL && candidate->session_id == session_id &&
+						candidate->state == SESSION_ESTABLISHED) {
+					session = candidate;
+					break;
+				}
+			}
+			if (session == NULL) {
+				thread_mutex_unlock(&manager->lock);
+				continue;
+			}
+
+			session->udp.peer_addr = from;
+			session->udp.peer_known = 1;
+			CRYPTO_CONTEXT_T crypto = session->crypto;
 			thread_mutex_unlock(&manager->lock);
-			continue;
-		}
 
-		session->udp.peer_addr = from;
-		session->udp.peer_known = 1;
+			unsigned long long plaintext_len = 0;
+			if (tunnel_packet_decode(buffer, (size_t)received, &crypto,
+						plaintext, &plaintext_len) != 0)
+				continue;
 
-		unsigned long long plaintext_len = 0;
-		int decode_result = tunnel_packet_decode(buffer, (size_t)received, &session->crypto,
-					plaintext, &plaintext_len);
-		thread_mutex_unlock(&manager->lock);
-		if (decode_result != 0)
-			continue;
+			size_t final_len = tunnel_pipeline_decompress(plaintext, (size_t)plaintext_len, decompressed, TUNNEL_PACKET_MAX_PLAINTEXT);
+			if (final_len == 0)
+				continue;
 
-		size_t final_len = tunnel_pipeline_decompress(plaintext, (size_t)plaintext_len, decompressed, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (final_len == 0)
-			continue;
-
-		if (manager->tun != NULL) {
-			tun_write(manager->tun, decompressed, final_len);
+			if (manager->tun != NULL) {
+				tun_write(manager->tun, decompressed, final_len);
+			}
 		}
 	}
 
@@ -296,48 +311,57 @@ void *session_manager_tun_sender(void *arg) {
 			continue;
 		}
 
-		ssize_t received = tun_read(manager->tun, raw, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (received < 20)
-			continue;
-
-		size_t compressed_len = tunnel_pipeline_compress(raw, (size_t)received, compressed, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (compressed_len == 0)
-			continue;
-
-		uint8_t dest_octet = raw[19];
-		thread_mutex_lock(&manager->lock);
-		SESSION_T *target = NULL;
-		for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
-			SESSION_T *s = manager->sessions[i];
-			if (s != NULL && s->state == SESSION_ESTABLISHED && s->udp.peer_known &&
-					s->tunnel_ip_octet == dest_octet) {
-				target = s;
+		while (platform_socket_valid(manager->udp_socket)) {
+			ssize_t received = tun_read(manager->tun, raw, TUNNEL_PACKET_MAX_PLAINTEXT);
+			if (received < 0)
+				goto tun_sender_done;
+			if (received == 0)
 				break;
+			if (received < 20)
+				continue;
+
+			size_t compressed_len = tunnel_pipeline_compress(raw, (size_t)received, compressed, TUNNEL_PACKET_MAX_PLAINTEXT);
+			if (compressed_len == 0)
+				continue;
+
+			uint8_t dest_octet = raw[19];
+			thread_mutex_lock(&manager->lock);
+			SESSION_T *target = NULL;
+			for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
+				SESSION_T *s = manager->sessions[i];
+				if (s != NULL && s->state == SESSION_ESTABLISHED && s->udp.peer_known &&
+						s->tunnel_ip_octet == dest_octet) {
+					target = s;
+					break;
+				}
 			}
-		}
 
-		if (target == NULL) {
+			if (target == NULL) {
+				thread_mutex_unlock(&manager->lock);
+				continue;
+			}
+
+			struct sockaddr_in peer = target->udp.peer_addr;
+			uint64_t session_id = target->session_id;
+			uint64_t counter = target->crypto.tx_nonce++;
+			CRYPTO_CONTEXT_T crypto = target->crypto;
 			thread_mutex_unlock(&manager->lock);
-			continue;
+
+			size_t encoded_len = 0;
+			if (tunnel_packet_encode(&(TUNNEL_PACKET_ENCODE_T){
+					.session_id = session_id,
+					.counter = counter,
+					.plaintext = compressed,
+					.plaintext_len = compressed_len
+					}, &crypto, encoded, &encoded_len) != 0)
+				continue;
+
+			sendto(manager->udp_socket, (const char *)encoded, (int)encoded_len, 0,
+					(struct sockaddr *)&peer, sizeof(peer));
 		}
-
-		struct sockaddr_in peer = target->udp.peer_addr;
-		size_t encoded_len = 0;
-		int encode_result = tunnel_packet_encode(&(TUNNEL_PACKET_ENCODE_T){
-				.session_id = target->session_id,
-				.counter = target->crypto.tx_nonce++,
-				.plaintext = compressed,
-				.plaintext_len = compressed_len
-				}, &target->crypto, encoded, &encoded_len);
-		thread_mutex_unlock(&manager->lock);
-
-		if (encode_result != 0)
-			continue;
-
-		sendto(manager->udp_socket, (const char *)encoded, (int)encoded_len, 0,
-				(struct sockaddr *)&peer, sizeof(peer));
 	}
 
+tun_sender_done:
 	free(raw);
 	free(compressed);
 	free(encoded);

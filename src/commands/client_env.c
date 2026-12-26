@@ -122,68 +122,71 @@ static void *client_tun_sender(void *arg) {
 			logged_ready = 1;
 		}
 
-		ssize_t received = tun_read(client->tun, raw, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (received < 0) {
+		while (client->session.state == SESSION_ESTABLISHED && platform_socket_valid(client->session.udp.socket)) {
+			ssize_t received = tun_read(client->tun, raw, TUNNEL_PACKET_MAX_PLAINTEXT);
+			if (received < 0) {
+				if (!logged_read) {
+					log_msg(ERROR_MSG, CLIENT_RT, "TUN read returned %lld", (long long)received);
+					logged_read = 1;
+				}
+				goto sender_done;
+			}
+			if (received == 0)
+				break;
 			if (!logged_read) {
-				log_msg(ERROR_MSG, CLIENT_RT, "TUN read returned %lld", (long long)received);
+				log_msg(INFO_MSG, CLIENT_RT, "TUN read %lld bytes", (long long)received);
 				logged_read = 1;
 			}
-			break;
-		}
-		if (received == 0)
-			continue;
-		if (!logged_read) {
-			log_msg(INFO_MSG, CLIENT_RT, "TUN read %lld bytes", (long long)received);
-			logged_read = 1;
-		}
 
-		size_t compressed_len = tunnel_pipeline_compress(raw, (size_t)received, compressed, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (compressed_len == 0) {
+			size_t compressed_len = tunnel_pipeline_compress(raw, (size_t)received, compressed, TUNNEL_PACKET_MAX_PLAINTEXT);
+			if (compressed_len == 0) {
+				if (!logged_compress) {
+					log_msg(ERROR_MSG, CLIENT_RT, "TUN compress failed for %lld bytes", (long long)received);
+					logged_compress = 1;
+				}
+				continue;
+			}
 			if (!logged_compress) {
-				log_msg(ERROR_MSG, CLIENT_RT, "TUN compress failed for %lld bytes", (long long)received);
+				log_msg(INFO_MSG, CLIENT_RT, "TUN compressed %lld -> %llu bytes",
+						(long long)received, (unsigned long long)compressed_len);
 				logged_compress = 1;
 			}
-			continue;
-		}
-		if (!logged_compress) {
-			log_msg(INFO_MSG, CLIENT_RT, "TUN compressed %lld -> %llu bytes",
-					(long long)received, (unsigned long long)compressed_len);
-			logged_compress = 1;
-		}
 
-		size_t encoded_len = 0;
-		if (tunnel_packet_encode(&(TUNNEL_PACKET_ENCODE_T){
-					.session_id = client->session.session_id,
-					.counter = client->session.crypto.tx_nonce++,
-					.plaintext = compressed,
-					.plaintext_len = compressed_len
-					}, &client->session.crypto, encoded, &encoded_len) != 0) {
+			size_t encoded_len = 0;
+			if (tunnel_packet_encode(&(TUNNEL_PACKET_ENCODE_T){
+						.session_id = client->session.session_id,
+						.counter = client->session.crypto.tx_nonce++,
+						.plaintext = compressed,
+						.plaintext_len = compressed_len
+						}, &client->session.crypto, encoded, &encoded_len) != 0) {
+				if (!logged_encode) {
+					log_msg(ERROR_MSG, CLIENT_RT, "TUN packet encode failed");
+					logged_encode = 1;
+				}
+				continue;
+			}
 			if (!logged_encode) {
-				log_msg(ERROR_MSG, CLIENT_RT, "TUN packet encode failed");
+				log_msg(INFO_MSG, CLIENT_RT, "TUN encoded %llu bytes", (unsigned long long)encoded_len);
 				logged_encode = 1;
 			}
-			continue;
-		}
-		if (!logged_encode) {
-			log_msg(INFO_MSG, CLIENT_RT, "TUN encoded %llu bytes", (unsigned long long)encoded_len);
-			logged_encode = 1;
-		}
 
-		ssize_t sent = send(client->session.udp.socket, (const char *)encoded, (int)encoded_len, 0);
-		if (sent < 0) {
-			if (send_errors++ < 3) {
+			ssize_t sent = send(client->session.udp.socket, (const char *)encoded, (int)encoded_len, 0);
+			if (sent < 0) {
+				if (send_errors++ < 3) {
 #ifdef _WIN32
-				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed (WSA error %d)", WSAGetLastError());
+					log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed (WSA error %d)", WSAGetLastError());
 #else
-				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed (errno %d)", errno);
+					log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed (errno %d)", errno);
 #endif
+				}
+			} else if (!logged_sent) {
+				log_msg(INFO_MSG, CLIENT_RT, "UDP tunnel sent %lld bytes", (long long)sent);
+				logged_sent = 1;
 			}
-		} else if (!logged_sent) {
-			log_msg(INFO_MSG, CLIENT_RT, "UDP tunnel sent %lld bytes", (long long)sent);
-			logged_sent = 1;
 		}
 	}
 
+sender_done:
 	free(raw);
 	free(compressed);
 	free(encoded);
@@ -223,34 +226,44 @@ static void *client_udp_receiver(void *arg) {
 		if (ready <= 0)
 			continue;
 
-		ssize_t received = recv(client->session.udp.socket, (char *)buffer, TUNNEL_PACKET_MAX_SIZE, 0);
-		if (received <= 0)
-			continue;
+		while (client->session.state == SESSION_ESTABLISHED && platform_socket_valid(client->session.udp.socket)) {
+			ssize_t received = recv(client->session.udp.socket, (char *)buffer, TUNNEL_PACKET_MAX_SIZE, 0);
+			if (received <= 0) {
+#ifdef _WIN32
+				if (received < 0 && WSAGetLastError() == WSAEWOULDBLOCK)
+					break;
+#else
+				if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+					break;
+#endif
+				break;
+			}
 
-		if (!logged_received) {
-			log_msg(INFO_MSG, CLIENT_RT, "UDP tunnel received %lld bytes", (long long)received);
-			logged_received = 1;
-		}
+			if (!logged_received) {
+				log_msg(INFO_MSG, CLIENT_RT, "UDP tunnel received %lld bytes", (long long)received);
+				logged_received = 1;
+			}
 
-		unsigned long long plaintext_len = 0;
-		if (tunnel_packet_decode(buffer, (size_t)received, &client->session.crypto,
-					plaintext, &plaintext_len) != 0) {
-			if (decode_errors++ < 3)
-				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel packet decode failed");
-			continue;
-		}
+			unsigned long long plaintext_len = 0;
+			if (tunnel_packet_decode(buffer, (size_t)received, &client->session.crypto,
+						plaintext, &plaintext_len) != 0) {
+				if (decode_errors++ < 3)
+					log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel packet decode failed");
+				continue;
+			}
 
-		size_t final_len = tunnel_pipeline_decompress(plaintext, (size_t)plaintext_len, decompressed, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (final_len == 0) {
-			if (decompress_errors++ < 3)
-				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel packet decompress failed");
-			continue;
-		}
+			size_t final_len = tunnel_pipeline_decompress(plaintext, (size_t)plaintext_len, decompressed, TUNNEL_PACKET_MAX_PLAINTEXT);
+			if (final_len == 0) {
+				if (decompress_errors++ < 3)
+					log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel packet decompress failed");
+				continue;
+			}
 
-		if (client->tun != NULL) {
-			if (tun_write(client->tun, decompressed, final_len) < 0) {
-				if (tun_write_errors++ < 3)
-					log_msg(ERROR_MSG, CLIENT_RT, "TUN write failed");
+			if (client->tun != NULL) {
+				if (tun_write(client->tun, decompressed, final_len) < 0) {
+					if (tun_write_errors++ < 3)
+						log_msg(ERROR_MSG, CLIENT_RT, "TUN write failed");
+				}
 			}
 		}
 	}

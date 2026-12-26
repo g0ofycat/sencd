@@ -1,5 +1,7 @@
 #include "tunnel_compress.h"
 
+#include <stdlib.h>
+
 //--============
 // -- LOGIC
 //--============
@@ -11,8 +13,20 @@ size_t tunnel_pipeline_compress(const uint8_t *raw, size_t raw_len,
 
 	size_t max_payload = out_capacity - TUNNEL_COMPRESS_HEADER_SIZE;
 	size_t compressed_len = 0;
+	static int misses;
+	static int skip_left;
+	static int no_compress = -1;
+	int tried = 0;
 
-	if (ZSTD_compressBound(raw_len) <= max_payload) {
+	if (no_compress < 0) {
+		const char *env = getenv("SENCD_NO_COMPRESS");
+		no_compress = (env != NULL && env[0] == '1' && env[1] == '\0') ? 1 : 0;
+	}
+
+	if (!no_compress && skip_left > 0) {
+		skip_left--;
+	} else if (!no_compress && raw_len >= 256 && ZSTD_compressBound(raw_len) <= max_payload) {
+		tried = 1;
 		compressed_len = ZSTD_compress(out_buffer + TUNNEL_COMPRESS_HEADER_SIZE,
 				max_payload, raw, raw_len, 3);
 		if (ZSTD_isError(compressed_len))
@@ -20,10 +34,16 @@ size_t tunnel_pipeline_compress(const uint8_t *raw, size_t raw_len,
 	}
 
 	if (compressed_len > 0 && compressed_len < raw_len) {
+		misses = 0;
 		out_buffer[0] = TUNNEL_COMPRESS_FLAG_ZSTD;
 		uint32_t be_len = platform_htobe32((uint32_t)raw_len);
 		memcpy(out_buffer + 1, &be_len, sizeof(be_len));
 		return TUNNEL_COMPRESS_HEADER_SIZE + compressed_len;
+	}
+
+	if (tried && ++misses >= 8) {
+		skip_left = 128;
+		misses = 0;
 	}
 
 	if (raw_len > max_payload)

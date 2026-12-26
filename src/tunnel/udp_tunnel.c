@@ -17,6 +17,11 @@ int udp_tunnel_client_open(UDP_TUNNEL_T *tunnel, const char *server_ip, uint16_t
 		return 1;
 	}
 
+	int buf = 4 * 1024 * 1024;
+	setsockopt(tunnel->socket, SOL_SOCKET, SO_RCVBUF, (const char *)&buf, sizeof(buf));
+	setsockopt(tunnel->socket, SOL_SOCKET, SO_SNDBUF, (const char *)&buf, sizeof(buf));
+	platform_socket_set_nonblocking(tunnel->socket);
+
 	struct sockaddr_in server = {0};
 	server.sin_family = AF_INET;
 	server.sin_port = htons(port);
