@@ -122,7 +122,9 @@ static void *client_tun_sender(void *arg) {
 			continue;
 		}
 
-		send(client->session.udp.socket, (const char *)encoded, (int)encoded_len, 0);
+		ssize_t sent = send(client->session.udp.socket, (const char *)encoded, (int)encoded_len, 0);
+		if (sent < 0)
+			log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed");
 	}
 
 	free(raw);
