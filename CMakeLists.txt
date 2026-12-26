@@ -55,6 +55,57 @@ target_link_libraries(sencd-client PRIVATE
 	${PLATFORM_LIBS}
 )
 
+pkg_check_modules(GTK4 QUIET IMPORTED_TARGET gtk4)
+if (WIN32 AND GTK4_FOUND)
+	enable_language(RC)
+endif()
+
+if (GTK4_FOUND)
+	add_executable(sencd-client-gui
+		main/client_gui.c
+		src/debug/logs.c
+		src/server/serverinit/idle.c
+		src/commands/client_env.c
+		src/commands/utility/clear.c
+		src/client/client_core.c
+		src/shared/packet.c
+		src/shared/security/crypto.c
+		src/sessions/session.c
+		src/sessions/session_manager.c
+		src/tunnel/udp_tunnel.c
+		src/tunnel/tunnel_packet.c
+		src/tunnel/tunnel_compress.c
+		${PLATFORM_SOURCES}
+	)
+
+	target_include_directories(sencd-client-gui PRIVATE
+		src/debug
+		src/server/serverinit
+		src/commands
+		src/commands/utility
+		src/client
+		src/shared
+		src/shared/security
+		src/sessions
+		src/tunnel
+		${PLATFORM_INCLUDE_DIR}
+	)
+
+	target_link_libraries(sencd-client-gui PRIVATE
+		PkgConfig::SODIUM
+		PkgConfig::ZSTD
+		PkgConfig::GTK4
+		${PLATFORM_LIBS}
+	)
+
+	if (WIN32)
+		set_target_properties(sencd-client-gui PROPERTIES WIN32_EXECUTABLE TRUE)
+		target_link_libraries(sencd-client-gui PRIVATE dwmapi)
+	endif()
+else()
+	message(STATUS "GTK4 not found; sencd-client-gui will not be built")
+endif()
+
 add_executable(sencd-server
 	main/server.c
 	src/debug/logs.c
@@ -119,9 +170,26 @@ if (WIN32)
 	file(GLOB ZSTD_RUNTIME_DLLS "${ZSTD_PREFIX}/bin/*zstd*.dll")
 	set(SENCD_RUNTIME_DLLS ${SODIUM_RUNTIME_DLLS} ${ZSTD_RUNTIME_DLLS})
 	list(APPEND SENCD_RUNTIME_DLLS "${SENCD_WINTUN_DLL}")
+	if (GTK4_FOUND)
+		pkg_get_variable(GTK4_PREFIX gtk4 prefix)
+		file(GLOB GTK4_RUNTIME_DLLS
+			"${GTK4_PREFIX}/bin/*.dll"
+		)
+		list(APPEND SENCD_RUNTIME_DLLS ${GTK4_RUNTIME_DLLS})
+		set(SENCD_GTK_RUNTIME_DATA_DIRS
+			"share/glib-2.0/schemas"
+			"share/gtk-4.0"
+			"share/icons/Adwaita"
+			"share/icons/hicolor"
+		)
+	endif()
 
 	if (SENCD_RUNTIME_DLLS)
-		foreach(target sencd-client sencd-server)
+		set(SENCD_RUNTIME_TARGETS sencd-client sencd-server)
+		if (GTK4_FOUND)
+			list(APPEND SENCD_RUNTIME_TARGETS sencd-client-gui)
+		endif()
+		foreach(target ${SENCD_RUNTIME_TARGETS})
 			add_custom_command(TARGET ${target} POST_BUILD
 				COMMAND ${CMAKE_COMMAND} -E copy_if_different
 					${SENCD_RUNTIME_DLLS}
@@ -129,5 +197,51 @@ if (WIN32)
 				VERBATIM
 			)
 		endforeach()
+
+		if (GTK4_FOUND)
+			foreach(runtime_dir ${SENCD_GTK_RUNTIME_DATA_DIRS})
+				if (EXISTS "${GTK4_PREFIX}/${runtime_dir}")
+					add_custom_command(TARGET sencd-client-gui POST_BUILD
+						COMMAND ${CMAKE_COMMAND} -E copy_directory
+							"${GTK4_PREFIX}/${runtime_dir}"
+							"$<TARGET_FILE_DIR:sencd-client-gui>/${runtime_dir}"
+						VERBATIM
+					)
+				endif()
+			endforeach()
+		endif()
 	endif()
+
+endif()
+
+if (GTK4_FOUND)
+	set(SENCD_GUI_LOGO "${CMAKE_SOURCE_DIR}/media/sencd-logo.png")
+	if (NOT EXISTS "${SENCD_GUI_LOGO}")
+		message(FATAL_ERROR "GUI logo not found at ${SENCD_GUI_LOGO}")
+	endif()
+
+	if (WIN32)
+		set(SENCD_GUI_ICON "${CMAKE_SOURCE_DIR}/media/sencd-logo.ico")
+		if (NOT EXISTS "${SENCD_GUI_ICON}")
+			message(FATAL_ERROR "Windows GUI icon not found at ${SENCD_GUI_ICON}")
+		endif()
+		file(TO_CMAKE_PATH "${SENCD_GUI_ICON}" SENCD_GUI_ICON_RC_PATH)
+		configure_file(
+			main/client_gui.rc.in
+			"${CMAKE_CURRENT_BINARY_DIR}/sencd-client-gui.rc"
+			@ONLY
+		)
+		target_sources(sencd-client-gui PRIVATE
+			"${CMAKE_CURRENT_BINARY_DIR}/sencd-client-gui.rc"
+		)
+	endif()
+
+	add_custom_command(TARGET sencd-client-gui POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E make_directory
+			"$<TARGET_FILE_DIR:sencd-client-gui>/share/icons/hicolor/128x128/apps"
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			"${SENCD_GUI_LOGO}"
+			"$<TARGET_FILE_DIR:sencd-client-gui>/share/icons/hicolor/128x128/apps/sencd.png"
+		VERBATIM
+	)
 endif()

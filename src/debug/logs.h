@@ -28,6 +28,8 @@ typedef enum { INFO_MSG, SUCCESS_MSG, WARN_MSG, ERROR_MSG } MSG_T;
 
 typedef enum { SERVER_RT, CLIENT_RT, OTHER_RT } RUNTIME_T;
 
+typedef void (*LOG_SINK_FUNC)(MSG_T message_t, const char *message, void *user);
+
 //--============
 // -- CONSTS
 //--============
@@ -42,6 +44,11 @@ typedef enum { SERVER_RT, CLIENT_RT, OTHER_RT } RUNTIME_T;
 //--============
 // -- DEFINITIONS
 //--============
+
+/// @brief optional sink for logs (e.g. GUI); NULL keeps console output
+/// @param sink
+/// @param user
+void log_set_sink(LOG_SINK_FUNC sink, void *user);
 
 /// @brief debug func for all logs
 /// @param message_t: message type to display

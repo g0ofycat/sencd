@@ -329,6 +329,75 @@ static void *client_listener(void *arg) {
 	return NULL;
 }
 
+int client_controller_connect(const char *ip, uint16_t port) {
+	CLIENT_T *client = active_client;
+	if (client == NULL) {
+		client = calloc(1, sizeof(*client));
+		if (client == NULL)
+			return 1;
+		active_client = client;
+	}
+
+	should_exit = 0;
+	connection_init(&client->connection);
+	session_init(&client->session, SESSION_CLIENT);
+	route_manager_init(&client->route);
+	client->tun = NULL;
+
+	if (!client->identity_loaded) {
+		memset(&client->identity, 0, sizeof(client->identity));
+		char identity_path[PATH_MAX];
+		if (crypto_config_path("client_identity.key", identity_path, sizeof(identity_path)) != 0 ||
+				crypto_identity_load_or_create(&client->identity, identity_path) != 0) {
+			log_msg(ERROR_MSG, CLIENT_RT, "Failed to load or create client identity");
+			return 1;
+		}
+		client->identity_loaded = 1;
+	}
+
+	CLIENT_THREAD_DATA data = {
+		.client = client,
+		.argv = NULL,
+		.ip = ip,
+		.argc = 0,
+		.port = port,
+		.connection_status = 0
+	};
+
+	thread_t listener;
+	if (thread_create(&listener, client_listener, &data) != 0)
+		return 1;
+	thread_join(listener, NULL);
+
+	if (data.connection_status != 0) {
+		tun_close(client->tun);
+		connection_disconnect(&client->connection);
+		return 1;
+	}
+
+	thread_t receiver;
+	thread_create(&receiver, client_receiver, client);
+	thread_detach(receiver);
+	return 0;
+}
+
+void client_controller_disconnect(void) {
+	if (active_client == NULL)
+		return;
+
+	route_disable(&active_client->route);
+	session_destroy(&active_client->session);
+	tun_close(active_client->tun);
+	active_client->tun = NULL;
+	if (active_client->connection.state != CONNECTION_DISCONNECTED)
+		connection_disconnect(&active_client->connection);
+	should_exit = 1;
+}
+
+void client_controller_cleanup(void) {
+	client_controller_disconnect();
+}
+
 //--============
 // -- LOGIC
 //--============

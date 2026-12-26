@@ -5,10 +5,17 @@
 //--============
 
 int force_logs = 0;
+static LOG_SINK_FUNC log_sink = NULL;
+static void *log_sink_user = NULL;
 
 //--============
 // -- LOGIC
 //--============
+
+void log_set_sink(LOG_SINK_FUNC sink, void *user) {
+	log_sink = sink;
+	log_sink_user = user;
+}
 
 void log_msg(MSG_T message_t, RUNTIME_T runtime_t, char *message, ...) {
 	if ((runtime_t == SERVER_RT || runtime_t == OTHER_RT) && !is_idle() && !force_logs)
@@ -71,7 +78,16 @@ void log_msg(MSG_T message_t, RUNTIME_T runtime_t, char *message, ...) {
 		runtime_label = "UNKNOWN";
 	}
 
+	char sink_message[4096];
+	snprintf(sink_message, sizeof(sink_message), "[%s]: %s", runtime_label, fmt_message);
+	if (log_sink != NULL) {
+		log_sink(message_t, sink_message, log_sink_user);
+		free(fmt_message);
+		return;
+	}
+
 	printf("[%s*%s] [%s]: %s\n", asterisk_color, RESET, runtime_label,
 		   fmt_message);
 	fflush(stdout);
+	free(fmt_message);
 }

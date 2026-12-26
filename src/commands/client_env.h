@@ -49,6 +49,7 @@ typedef struct {
 	CONNECTION_T connection;
 	TUN_DEVICE_T *tun;
 	ROUTE_MANAGER_T route;
+	int identity_loaded;
 } CLIENT_T;
 
 typedef struct {
@@ -67,5 +68,14 @@ typedef struct {
 /// @brief start client term env and handle all commands
 /// @param *argv
 void start_client_environment(int argc, char *argv[]);
+
+/// @brief Connect using a reusable client controller (for the GUI)
+int client_controller_connect(const char *ip, uint16_t port);
+
+/// @brief Disconnect the reusable client controller
+void client_controller_disconnect(void);
+
+/// @brief Restore routes and release all controller resources
+void client_controller_cleanup(void);
 
 #endif

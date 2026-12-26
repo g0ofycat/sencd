@@ -52,6 +52,11 @@ Administrator to create the Wintun adapter and install full-tunnel routes. The
 Windows route setup keeps the server endpoint outside the tunnel and removes
 the routes it adds when the client disconnects.
 
+The optional GTK4 interface can be started from
+`build/sencd-client-gui.exe` on Windows or by running `sencd-client-gui` on
+Linux when GTK4 was found during CMake configuration. On Windows, its native
+window and taskbar icons are embedded from `media/sencd-logo.ico`.
+
 ## Basic Usage
 
 ### Server
@@ -105,10 +110,11 @@ For both the server and client, this project uses **pkg-config**, **libsodium** 
 Install the native compiler and dependencies from the MSYS2 CLANGARM64 shell:
 
 ```
-pacman -S --needed mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-ninja mingw-w64-clang-aarch64-pkgconf mingw-w64-clang-aarch64-libsodium mingw-w64-clang-aarch64-zstd
+pacman -S --needed mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-ninja mingw-w64-clang-aarch64-pkgconf mingw-w64-clang-aarch64-libsodium mingw-w64-clang-aarch64-zstd mingw-w64-clang-aarch64-gtk4
 ```
 
-Then configure and build both executables with the included CMake preset:
+Then configure and build the executables with the included CMake preset. The
+GUI target is included when GTK4 is available:
 
 ```
 cmake --preset windows-arm64-msys2
