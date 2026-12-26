@@ -2,3 +2,4 @@ build
 .cache
 wintun/
 release-prototype/
+rebuild-release.sh
