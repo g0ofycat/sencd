@@ -93,6 +93,27 @@ static void configure_runtime_paths(void) {
 		g_error("Unable to locate the GUI executable path");
 	gui_executable_dir = g_path_get_dirname(executable_path);
 	g_free(executable_path);
+
+	gchar *schema_dir = g_build_filename(
+			gui_executable_dir, "share", "glib-2.0", "schemas", NULL);
+	gchar *gtk_data_dir = g_build_filename(
+			gui_executable_dir, "share", "gtk-4.0", NULL);
+	if (g_file_test(schema_dir, G_FILE_TEST_IS_DIR)
+			&& g_file_test(gtk_data_dir, G_FILE_TEST_IS_DIR)) {
+		gchar *data_dir = g_build_filename(gui_executable_dir, "share", NULL);
+		const gchar *system_data_dirs = g_getenv("XDG_DATA_DIRS");
+		if (system_data_dirs == NULL || system_data_dirs[0] == '\0')
+			system_data_dirs = "/usr/local/share:/usr/share";
+		gchar *data_dirs = g_strconcat(data_dir, G_SEARCHPATH_SEPARATOR_S,
+				system_data_dirs, NULL);
+		g_setenv("GTK_DATA_PREFIX", gui_executable_dir, TRUE);
+		g_setenv("GSETTINGS_SCHEMA_DIR", schema_dir, TRUE);
+		g_setenv("XDG_DATA_DIRS", data_dirs, TRUE);
+		g_free(data_dirs);
+		g_free(data_dir);
+	}
+	g_free(gtk_data_dir);
+	g_free(schema_dir);
 #endif
 }
 

@@ -19,7 +19,14 @@
 #include <windows.h>
 #include <BaseTsd.h>
 
+#ifndef _SSIZE_T_DEFINED
+#ifdef _WIN64
 typedef SSIZE_T ssize_t;
+#else
+typedef int ssize_t;
+#endif
+#define _SSIZE_T_DEFINED
+#endif
 typedef SOCKET socket_t;
 #define SENCD_INVALID_SOCKET INVALID_SOCKET
 #define SENCD_SOCKET_ERROR SOCKET_ERROR

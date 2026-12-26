@@ -59,6 +59,15 @@ pkg_check_modules(GTK4 QUIET IMPORTED_TARGET gtk4)
 if (WIN32 AND GTK4_FOUND)
 	enable_language(RC)
 endif()
+if (GTK4_FOUND)
+	pkg_get_variable(GTK4_PREFIX gtk4 prefix)
+	set(SENCD_GTK_RUNTIME_DATA_DIRS
+		"share/glib-2.0/schemas"
+		"share/gtk-4.0"
+		"share/icons/Adwaita"
+		"share/icons/hicolor"
+	)
+endif()
 
 if (GTK4_FOUND)
 	add_executable(sencd-client-gui
@@ -171,50 +180,47 @@ if (WIN32)
 	set(SENCD_RUNTIME_DLLS ${SODIUM_RUNTIME_DLLS} ${ZSTD_RUNTIME_DLLS})
 	list(APPEND SENCD_RUNTIME_DLLS "${SENCD_WINTUN_DLL}")
 	if (GTK4_FOUND)
-		pkg_get_variable(GTK4_PREFIX gtk4 prefix)
 		file(GLOB GTK4_RUNTIME_DLLS
 			"${GTK4_PREFIX}/bin/*.dll"
 		)
 		list(APPEND SENCD_RUNTIME_DLLS ${GTK4_RUNTIME_DLLS})
-		set(SENCD_GTK_RUNTIME_DATA_DIRS
-			"share/glib-2.0/schemas"
-			"share/gtk-4.0"
-			"share/icons/Adwaita"
-			"share/icons/hicolor"
-		)
 	endif()
 
 	if (SENCD_RUNTIME_DLLS)
-		set(SENCD_RUNTIME_TARGETS sencd-client sencd-server)
-		if (GTK4_FOUND)
-			list(APPEND SENCD_RUNTIME_TARGETS sencd-client-gui)
+		if (CMAKE_CONFIGURATION_TYPES)
+			set(SENCD_TARGET_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
+		else()
+			set(SENCD_TARGET_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 		endif()
-		foreach(target ${SENCD_RUNTIME_TARGETS})
-			add_custom_command(TARGET ${target} POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different
-					${SENCD_RUNTIME_DLLS}
-					"$<TARGET_FILE_DIR:${target}>"
-				VERBATIM
-			)
-		endforeach()
-
+		add_custom_target(sencd-stage-runtime
+			COMMAND ${CMAKE_COMMAND} -E make_directory
+				"${SENCD_TARGET_OUTPUT_DIR}"
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different
+				${SENCD_RUNTIME_DLLS}
+				"${SENCD_TARGET_OUTPUT_DIR}"
+			VERBATIM
+		)
+		add_dependencies(sencd-client sencd-stage-runtime)
+		add_dependencies(sencd-server sencd-stage-runtime)
 		if (GTK4_FOUND)
-			foreach(runtime_dir ${SENCD_GTK_RUNTIME_DATA_DIRS})
-				if (EXISTS "${GTK4_PREFIX}/${runtime_dir}")
-					add_custom_command(TARGET sencd-client-gui POST_BUILD
-						COMMAND ${CMAKE_COMMAND} -E copy_directory
-							"${GTK4_PREFIX}/${runtime_dir}"
-							"$<TARGET_FILE_DIR:sencd-client-gui>/${runtime_dir}"
-						VERBATIM
-					)
-				endif()
-			endforeach()
+			add_dependencies(sencd-client-gui sencd-stage-runtime)
 		endif()
 	endif()
 
 endif()
 
 if (GTK4_FOUND)
+	foreach(runtime_dir ${SENCD_GTK_RUNTIME_DATA_DIRS})
+		if (EXISTS "${GTK4_PREFIX}/${runtime_dir}")
+			add_custom_command(TARGET sencd-client-gui POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_directory
+					"${GTK4_PREFIX}/${runtime_dir}"
+					"$<TARGET_FILE_DIR:sencd-client-gui>/${runtime_dir}"
+				VERBATIM
+			)
+		endif()
+	endforeach()
+
 	set(SENCD_GUI_LOGO "${CMAKE_SOURCE_DIR}/media/sencd-logo.png")
 	if (NOT EXISTS "${SENCD_GUI_LOGO}")
 		message(FATAL_ERROR "GUI logo not found at ${SENCD_GUI_LOGO}")

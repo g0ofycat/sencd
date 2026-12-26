@@ -11,7 +11,14 @@
 
 #ifdef _WIN32
 #include <BaseTsd.h>
+#ifndef _SSIZE_T_DEFINED
+#ifdef _WIN64
 typedef SSIZE_T ssize_t;
+#else
+typedef int ssize_t;
+#endif
+#define _SSIZE_T_DEFINED
+#endif
 #else
 #include <sys/types.h>
 #endif
