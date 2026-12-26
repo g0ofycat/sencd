@@ -260,24 +260,38 @@ static void gui_log_sink(MSG_T type, const char *message, void *user) {
 }
 
 static void show_message(GUI_STATE_T *gui, GtkMessageType type, const char *message) {
-#if GTK_CHECK_VERSION(4, 10, 0)
 	(void)type;
-	GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", message);
-	const char *buttons[] = {"OK", NULL};
-	gtk_alert_dialog_set_buttons(dialog, buttons);
-	gtk_alert_dialog_show(dialog, GTK_WINDOW(gui->window));
-	g_object_unref(dialog);
-#else
-	GtkWidget *dialog = gtk_message_dialog_new(
-		GTK_WINDOW(gui->window),
-		GTK_DIALOG_MODAL,
-		type,
-		GTK_BUTTONS_CLOSE,
-		"%s",
-		message);
-	g_signal_connect_swapped(dialog, "response", G_CALLBACK(gtk_window_destroy), dialog);
+	GtkWidget *dialog = gtk_window_new();
+	gtk_window_set_title(GTK_WINDOW(dialog), "sencd");
+	gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(gui->window));
+	gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+	gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 360, -1);
+
+	GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
+	gtk_widget_set_margin_top(content, 20);
+	gtk_widget_set_margin_bottom(content, 16);
+	gtk_widget_set_margin_start(content, 20);
+	gtk_widget_set_margin_end(content, 20);
+	gtk_window_set_child(GTK_WINDOW(dialog), content);
+
+	GtkWidget *message_label = gtk_label_new(message);
+	gtk_label_set_wrap(GTK_LABEL(message_label), TRUE);
+	gtk_label_set_justify(GTK_LABEL(message_label), GTK_JUSTIFY_CENTER);
+	gtk_label_set_max_width_chars(GTK_LABEL(message_label), 42);
+	gtk_box_append(GTK_BOX(content), message_label);
+
+	GtkWidget *button = gtk_button_new_with_label("OK");
+	gtk_widget_add_css_class(button, "connect-button");
+	gtk_widget_set_size_request(button, -1, 42);
+	gtk_widget_set_hexpand(button, TRUE);
+	gtk_widget_set_halign(button, GTK_ALIGN_FILL);
+	gtk_window_set_default_widget(GTK_WINDOW(dialog), button);
+	g_signal_connect_swapped(button, "clicked",
+			G_CALLBACK(gtk_window_destroy), dialog);
+	gtk_box_append(GTK_BOX(content), button);
+
 	gtk_window_present(GTK_WINDOW(dialog));
-#endif
 }
 
 #ifdef _WIN32
