@@ -96,10 +96,10 @@ static void *client_tun_sender(void *arg) {
 
 	CLIENT_T *client = (CLIENT_T *)arg;
 
-	while (client->session.state == SESSION_ESTABLISHED && client->session.udp.socket >= 0) {
+	while (client->session.state == SESSION_ESTABLISHED && platform_socket_valid(client->session.udp.socket)) {
 		int ready = tun_wait_readable(client->tun, 1000);
 
-		if (client->session.state != SESSION_ESTABLISHED || client->session.udp.socket < 0)
+		if (client->session.state != SESSION_ESTABLISHED || !platform_socket_valid(client->session.udp.socket))
 			break;
 		if (ready <= 0)
 			continue;
@@ -147,7 +147,7 @@ static void *client_udp_receiver(void *arg) {
 
 	CLIENT_T *client = (CLIENT_T *)arg;
 
-	while (client->session.state == SESSION_ESTABLISHED && client->session.udp.socket >= 0) {
+	while (client->session.state == SESSION_ESTABLISHED && platform_socket_valid(client->session.udp.socket)) {
 		fd_set readfds;
 		FD_ZERO(&readfds);
 		FD_SET(client->session.udp.socket, &readfds);
@@ -155,7 +155,7 @@ static void *client_udp_receiver(void *arg) {
 
 		int ready = select(SENCD_SELECT_NFDS(client->session.udp.socket), &readfds, NULL, NULL, &timeout);
 
-		if (client->session.state != SESSION_ESTABLISHED || client->session.udp.socket < 0)
+		if (client->session.state != SESSION_ESTABLISHED || !platform_socket_valid(client->session.udp.socket))
 			break;
 		if (ready <= 0)
 			continue;
