@@ -92,11 +92,33 @@ target_link_libraries(sencd-server PRIVATE
 )
 
 if (WIN32)
+	string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" SENCD_SYSTEM_PROCESSOR)
+	if (SENCD_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+		set(SENCD_WINTUN_ARCH arm64)
+	elseif (SENCD_SYSTEM_PROCESSOR MATCHES "^(amd64|x86_64|x64)$")
+		set(SENCD_WINTUN_ARCH amd64)
+	elseif (SENCD_SYSTEM_PROCESSOR MATCHES "^(x86|i[3-6]86)$")
+		set(SENCD_WINTUN_ARCH x86)
+	elseif (SENCD_SYSTEM_PROCESSOR MATCHES "^arm")
+		set(SENCD_WINTUN_ARCH arm)
+	else()
+		message(FATAL_ERROR "Unsupported Windows architecture for Wintun: ${CMAKE_SYSTEM_PROCESSOR}")
+	endif()
+
+	set(SENCD_WINTUN_DLL "${CMAKE_SOURCE_DIR}/wintun/bin/${SENCD_WINTUN_ARCH}/wintun.dll")
+	if (NOT EXISTS "${SENCD_WINTUN_DLL}")
+		message(FATAL_ERROR
+			"Wintun DLL not found at ${SENCD_WINTUN_DLL}. "
+			"Download the official Wintun archive and extract it in the project directory."
+		)
+	endif()
+
 	pkg_get_variable(SODIUM_PREFIX libsodium prefix)
 	pkg_get_variable(ZSTD_PREFIX libzstd prefix)
 	file(GLOB SODIUM_RUNTIME_DLLS "${SODIUM_PREFIX}/bin/libsodium*.dll")
 	file(GLOB ZSTD_RUNTIME_DLLS "${ZSTD_PREFIX}/bin/*zstd*.dll")
 	set(SENCD_RUNTIME_DLLS ${SODIUM_RUNTIME_DLLS} ${ZSTD_RUNTIME_DLLS})
+	list(APPEND SENCD_RUNTIME_DLLS "${SENCD_WINTUN_DLL}")
 
 	if (SENCD_RUNTIME_DLLS)
 		foreach(target sencd-client sencd-server)
