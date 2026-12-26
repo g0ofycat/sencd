@@ -4,6 +4,7 @@
 #include <wchar.h>
 
 #include "../src/commands/client_env.h"
+#include "tray.h"
 
 #ifdef _WIN32
 #include <dwmapi.h>
@@ -20,14 +21,24 @@ typedef struct {
 	GtkTextBuffer *log_buffer;
 	gboolean connected;
 	gboolean connecting;
+	gboolean tray_active;
+#ifndef _WIN32
+	GSubprocess *worker;
+	GDataInputStream *worker_output;
+	gboolean worker_had_connection;
+	gboolean worker_stop_requested;
+	gboolean quit_when_worker_stops;
+#endif
 } GUI_STATE_T;
 
+#ifdef _WIN32
 typedef struct {
 	GUI_STATE_T *gui;
 	char *ip;
 	uint16_t port;
 	int result;
 } CONNECT_THREAD_DATA_T;
+#endif
 
 typedef struct {
 	GUI_STATE_T *gui;
@@ -269,6 +280,7 @@ static void show_message(GUI_STATE_T *gui, GtkMessageType type, const char *mess
 #endif
 }
 
+#ifdef _WIN32
 static gboolean connect_finished(gpointer data) {
 	CONNECT_THREAD_DATA_T *thread_data = data;
 	GUI_STATE_T *gui = thread_data->gui;
@@ -305,14 +317,172 @@ static gpointer connect_thread(gpointer data) {
 	g_idle_add(connect_finished, thread_data);
 	return NULL;
 }
+#else
+static void worker_wait_finished(GObject *source, GAsyncResult *result, gpointer data);
+
+static void worker_read_line(GObject *source, GAsyncResult *result, gpointer data) {
+	GUI_STATE_T *gui = data;
+	GError *error = NULL;
+	gsize length = 0;
+	gchar *line = g_data_input_stream_read_line_finish(
+			G_DATA_INPUT_STREAM(source), result, &length, &error);
+	if (line != NULL) {
+		if (g_strcmp0(line, "SENCD_GUI_CONNECTED") == 0) {
+			gui->connecting = FALSE;
+			gui->connected = TRUE;
+			gui->worker_had_connection = TRUE;
+			gtk_widget_set_sensitive(gui->button, TRUE);
+			gtk_widget_set_sensitive(gui->ip_entry, FALSE);
+			gtk_widget_set_sensitive(gui->port_entry, FALSE);
+			gtk_button_set_label(GTK_BUTTON(gui->button), "Disconnect");
+			gtk_label_set_text(GTK_LABEL(gui->status_label), "CONNECTED");
+			gtk_widget_remove_css_class(gui->status_label, "status-disconnected");
+			gtk_widget_add_css_class(gui->status_label, "status-connected");
+			append_log_message(gui, "Tunnel connected.");
+		} else if (length > 0) {
+			line[length] = '\0';
+			append_log_message(gui, line);
+		}
+		g_free(line);
+		g_data_input_stream_read_line_async(gui->worker_output,
+				G_PRIORITY_DEFAULT, NULL, worker_read_line, gui);
+		return;
+	}
+
+	if (error != NULL) {
+		append_log_message(gui, error->message);
+		g_clear_error(&error);
+	}
+	g_clear_object(&gui->worker_output);
+	g_subprocess_wait_async(gui->worker, NULL, worker_wait_finished, gui);
+}
+
+static void worker_wait_finished(GObject *source, GAsyncResult *result, gpointer data) {
+	GUI_STATE_T *gui = data;
+	GError *error = NULL;
+	if (!g_subprocess_wait_finish(G_SUBPROCESS(source), result, &error)) {
+		append_log_message(gui, error->message);
+		g_clear_error(&error);
+	}
+
+	gboolean was_connected = gui->worker_had_connection;
+	if (g_subprocess_get_if_exited(gui->worker) &&
+			g_subprocess_get_exit_status(gui->worker) != 0) {
+		gchar *message = g_strdup_printf("Tunnel client exited with status %d.",
+				g_subprocess_get_exit_status(gui->worker));
+		append_log_message(gui, message);
+		g_free(message);
+	} else if (g_subprocess_get_if_signaled(gui->worker)) {
+		gchar *message = g_strdup_printf("Tunnel client stopped by signal %d.",
+				g_subprocess_get_term_sig(gui->worker));
+		append_log_message(gui, message);
+		g_free(message);
+	}
+	g_clear_object(&gui->worker);
+	gui->connecting = FALSE;
+	gui->connected = FALSE;
+	gui->worker_had_connection = FALSE;
+	gtk_widget_set_sensitive(gui->button, TRUE);
+	gtk_widget_set_sensitive(gui->ip_entry, TRUE);
+	gtk_widget_set_sensitive(gui->port_entry, TRUE);
+	gtk_button_set_label(GTK_BUTTON(gui->button), "Connect");
+	gtk_label_set_text(GTK_LABEL(gui->status_label), "DISCONNECTED");
+	gtk_widget_remove_css_class(gui->status_label, "status-connected");
+	gtk_widget_add_css_class(gui->status_label, "status-disconnected");
+
+	if (was_connected)
+		append_log_message(gui, "Tunnel disconnected.");
+	else if (!gui->worker_stop_requested)
+		show_message(gui, GTK_MESSAGE_ERROR, "Connection failed. See the output log for details.");
+	gui->worker_stop_requested = FALSE;
+
+	if (gui->quit_when_worker_stops) {
+		gui->quit_when_worker_stops = FALSE;
+		sencd_tray_stop();
+		gui->tray_active = FALSE;
+		gtk_window_destroy(GTK_WINDOW(gui->window));
+	} else if (gui->tray_active) {
+		sencd_tray_stop();
+		gui->tray_active = FALSE;
+		gtk_window_present(GTK_WINDOW(gui->window));
+	}
+}
+
+static gboolean start_worker(GUI_STATE_T *gui, const char *ip, const char *port) {
+	gchar *client_path = g_build_filename(gui_executable_dir, "sencd-client", NULL);
+	GError *error = NULL;
+	gui->worker = g_subprocess_new(
+			G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+				G_SUBPROCESS_FLAGS_STDERR_MERGE,
+			&error, client_path, "connect", ip, port, "--gui-worker", NULL);
+	g_free(client_path);
+	if (gui->worker == NULL) {
+		show_message(gui, GTK_MESSAGE_ERROR, error->message);
+		g_clear_error(&error);
+		return FALSE;
+	}
+
+	gui->worker_had_connection = FALSE;
+	gui->worker_stop_requested = FALSE;
+	gui->worker_output = g_data_input_stream_new(
+			g_subprocess_get_stdout_pipe(gui->worker));
+	g_data_input_stream_read_line_async(gui->worker_output,
+			G_PRIORITY_DEFAULT, NULL, worker_read_line, gui);
+	return TRUE;
+}
+
+static void stop_worker(GUI_STATE_T *gui, gboolean quit_after_stop) {
+	if (gui->worker == NULL)
+		return;
+
+	gui->worker_stop_requested = TRUE;
+	gui->quit_when_worker_stops = quit_after_stop;
+	gui->connecting = TRUE;
+	const char disconnect_command[] = "disconnect\n";
+	GError *error = NULL;
+	if (!g_output_stream_write_all(g_subprocess_get_stdin_pipe(gui->worker),
+				disconnect_command, sizeof(disconnect_command) - 1,
+				NULL, NULL, &error)) {
+		show_message(gui, GTK_MESSAGE_ERROR, error->message);
+		g_clear_error(&error);
+		g_subprocess_force_exit(gui->worker);
+	}
+	gtk_widget_set_sensitive(gui->button, FALSE);
+	gtk_label_set_text(GTK_LABEL(gui->status_label), "DISCONNECTING");
+}
+#endif
+
+static void tray_open_window(gpointer data) {
+	GUI_STATE_T *gui = data;
+	gtk_window_present(GTK_WINDOW(gui->window));
+}
+
+static void tray_stop_connection(gpointer data) {
+	GUI_STATE_T *gui = data;
+#ifdef _WIN32
+	log_set_sink(NULL, NULL);
+	client_controller_disconnect();
+	gui->connected = FALSE;
+	sencd_tray_stop();
+	gui->tray_active = FALSE;
+	gtk_window_destroy(GTK_WINDOW(gui->window));
+#else
+	stop_worker(gui, TRUE);
+#endif
+}
 
 static void connect_clicked(GtkButton *button, gpointer data) {
 	(void)button;
 	GUI_STATE_T *gui = data;
 
 	if (gui->connected) {
+#ifdef _WIN32
 		client_controller_disconnect();
 		gui->connected = FALSE;
+		if (gui->tray_active) {
+			sencd_tray_stop();
+			gui->tray_active = FALSE;
+		}
 		gtk_button_set_label(GTK_BUTTON(gui->button), "Connect");
 		gtk_label_set_text(GTK_LABEL(gui->status_label), "DISCONNECTED");
 		gtk_widget_remove_css_class(gui->status_label, "status-connected");
@@ -321,6 +491,10 @@ static void connect_clicked(GtkButton *button, gpointer data) {
 		gtk_widget_set_sensitive(gui->port_entry, TRUE);
 		append_log_message(gui, "Tunnel disconnected.");
 		return;
+#else
+		stop_worker(gui, FALSE);
+		return;
+#endif
 	}
 
 	const char *ip_text = gtk_editable_get_text(GTK_EDITABLE(gui->ip_entry));
@@ -337,24 +511,40 @@ static void connect_clicked(GtkButton *button, gpointer data) {
 		return;
 	}
 
-	CONNECT_THREAD_DATA_T *thread_data = g_new0(CONNECT_THREAD_DATA_T, 1);
-	thread_data->gui = gui;
-	thread_data->ip = g_strdup(ip_text[0] == '\0' ? CLIENT_DEFAULT_IP : ip_text);
-	thread_data->port = (uint16_t)port;
-	if (thread_data->ip == NULL) {
-		g_free(thread_data);
-		show_message(gui, GTK_MESSAGE_ERROR, "Unable to allocate connection settings.");
-		return;
-	}
-
 	gui->connecting = TRUE;
 	gtk_widget_set_sensitive(gui->button, FALSE);
 	gtk_widget_set_sensitive(gui->ip_entry, FALSE);
 	gtk_widget_set_sensitive(gui->port_entry, FALSE);
 	gtk_label_set_text(GTK_LABEL(gui->status_label), "CONNECTING");
 	append_log_message(gui, "Connecting to server...");
+#ifdef _WIN32
+	CONNECT_THREAD_DATA_T *thread_data = g_new0(CONNECT_THREAD_DATA_T, 1);
+	thread_data->gui = gui;
+	thread_data->ip = g_strdup(ip_text[0] == '\0' ? CLIENT_DEFAULT_IP : ip_text);
+	thread_data->port = (uint16_t)port;
+	if (thread_data->ip == NULL) {
+		g_free(thread_data);
+		gui->connecting = FALSE;
+		gtk_widget_set_sensitive(gui->button, TRUE);
+		gtk_widget_set_sensitive(gui->ip_entry, TRUE);
+		gtk_widget_set_sensitive(gui->port_entry, TRUE);
+		show_message(gui, GTK_MESSAGE_ERROR, "Unable to allocate connection settings.");
+		return;
+	}
 	GThread *thread = g_thread_new("sencd-connect", connect_thread, thread_data);
 	g_thread_unref(thread);
+#else
+	char port_string[6];
+	g_snprintf(port_string, sizeof(port_string), "%ld", port);
+	if (!start_worker(gui, ip_text[0] == '\0' ? CLIENT_DEFAULT_IP : ip_text,
+				port_string)) {
+		gui->connecting = FALSE;
+		gtk_widget_set_sensitive(gui->button, TRUE);
+		gtk_widget_set_sensitive(gui->ip_entry, TRUE);
+		gtk_widget_set_sensitive(gui->port_entry, TRUE);
+		gtk_label_set_text(GTK_LABEL(gui->status_label), "DISCONNECTED");
+	}
+#endif
 }
 
 static gboolean window_close_request(GtkWindow *window, gpointer data) {
@@ -362,11 +552,31 @@ static gboolean window_close_request(GtkWindow *window, gpointer data) {
 	GUI_STATE_T *gui = data;
 	if (gui->connecting) {
 		show_message(gui, GTK_MESSAGE_INFO,
-				"Wait for the connection attempt to finish before closing.");
+				"Wait for the current connection operation to finish before closing.");
+		return TRUE;
+	}
+	if (gui->connected) {
+		if (!gui->tray_active) {
+			GError *error = NULL;
+			gchar *icon_path = g_build_filename(gui_executable_dir, "share",
+					"icons", "hicolor", "128x128", "apps", "sencd.png", NULL);
+			gboolean started = sencd_tray_start(GTK_WINDOW(gui->window), icon_path,
+					tray_open_window, tray_stop_connection, gui, &error);
+			g_free(icon_path);
+			if (!started) {
+				show_message(gui, GTK_MESSAGE_ERROR,
+						error != NULL ? error->message : "Could not create the tray icon.");
+				g_clear_error(&error);
+				return TRUE;
+			}
+			gui->tray_active = TRUE;
+		}
+		gtk_widget_set_visible(GTK_WIDGET(gui->window), FALSE);
 		return TRUE;
 	}
 	log_set_sink(NULL, NULL);
 	client_controller_cleanup();
+	sencd_tray_stop();
 	return FALSE;
 }
 

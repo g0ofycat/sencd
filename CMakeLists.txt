@@ -13,6 +13,7 @@ if (WIN32)
 	set(PLATFORM_SOURCES src/platform/windows/tun.c src/platform/windows/route.c)
 	set(PLATFORM_INCLUDE_DIR src/platform/windows)
 	set(PLATFORM_LIBS iphlpapi ws2_32)
+	enable_language(RC)
 else()
 	set(PLATFORM_SOURCES src/platform/linux/tun.c src/platform/linux/route.c)
 	set(PLATFORM_INCLUDE_DIR src/platform/linux)
@@ -34,6 +35,7 @@ add_executable(sencd-client
 	src/tunnel/tunnel_packet.c
 	src/tunnel/tunnel_compress.c
 	${PLATFORM_SOURCES}
+	src/shared/privilege.c
 )
 
 target_include_directories(sencd-client PRIVATE
@@ -49,6 +51,10 @@ target_include_directories(sencd-client PRIVATE
 	${PLATFORM_INCLUDE_DIR}
 )
 
+if (WIN32)
+	file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}/main/admin.manifest" SENCD_ADMIN_MANIFEST_RC_PATH)
+endif()
+
 target_link_libraries(sencd-client PRIVATE
 	PkgConfig::SODIUM
 	PkgConfig::ZSTD
@@ -56,9 +62,6 @@ target_link_libraries(sencd-client PRIVATE
 )
 
 pkg_check_modules(GTK4 QUIET IMPORTED_TARGET gtk4)
-if (WIN32 AND GTK4_FOUND)
-	enable_language(RC)
-endif()
 if (GTK4_FOUND)
 	pkg_get_variable(GTK4_PREFIX gtk4 prefix)
 	set(SENCD_GTK_RUNTIME_DATA_DIRS
@@ -72,6 +75,7 @@ endif()
 if (GTK4_FOUND)
 	add_executable(sencd-client-gui
 		main/client_gui.c
+		main/tray.c
 		src/debug/logs.c
 		src/server/serverinit/idle.c
 		src/commands/client_env.c
@@ -110,6 +114,10 @@ if (GTK4_FOUND)
 	if (WIN32)
 		set_target_properties(sencd-client-gui PROPERTIES WIN32_EXECUTABLE TRUE)
 		target_link_libraries(sencd-client-gui PRIVATE dwmapi)
+		configure_file(main/client_admin.rc.in
+			"${CMAKE_CURRENT_BINARY_DIR}/sencd-client-gui-admin.rc" @ONLY)
+		target_sources(sencd-client-gui PRIVATE
+			"${CMAKE_CURRENT_BINARY_DIR}/sencd-client-gui-admin.rc")
 	endif()
 else()
 	message(STATUS "GTK4 not found; sencd-client-gui will not be built")

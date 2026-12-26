@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../src/commands/client_env.h"
+#include "../src/shared/privilege.h"
 
 int main(int argc, char *argv[]) {
 	if (argc < 2) {
@@ -33,6 +34,9 @@ int main(int argc, char *argv[]) {
 				// "-    sout <argv='n'> [Show the last 'n' messages based on the server's output]\n"
 				// "-    rcontrol <argv='SERVER PASSWORD SET USING setpwd'> [Remotely control the current server, if any]\n");
 	} else if (strcmp(argv[1], "connect") == 0) {
+		int elevation_result = platform_elevate_if_needed(argc, argv);
+		if (elevation_result != 0)
+			return elevation_result > 0 ? 0 : 1;
 		if (platform_socket_init() != 0) {
 			fprintf(stderr, "sencd-client: Failed to initialize networking\n");
 			return 1;

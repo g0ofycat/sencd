@@ -403,6 +403,7 @@ void client_controller_cleanup(void) {
 //--============
 
 void start_client_environment(int argc, char *argv[]) {
+	int gui_worker = argc > 4 && strcmp(argv[4], "--gui-worker") == 0;
 	CLIENT_T client;
 	active_client = &client;
 	connection_init(&client.connection);
@@ -443,14 +444,21 @@ void start_client_environment(int argc, char *argv[]) {
 		return;
 	}
 
+	if (gui_worker) {
+		printf("SENCD_GUI_CONNECTED\n");
+		fflush(stdout);
+	}
+
 	thread_t receiver;
 	thread_create(&receiver, client_receiver, &client);
 	thread_detach(receiver);
 
 	char input[256];
 
-	printf(SHELL_PREFIX);
-	fflush(stdout);
+	if (!gui_worker) {
+		printf(SHELL_PREFIX);
+		fflush(stdout);
+	}
 
 	while (!should_exit) {
 #ifdef _WIN32
@@ -483,8 +491,10 @@ void start_client_environment(int argc, char *argv[]) {
 		if (should_exit)
 			break;
 
-		printf(SHELL_PREFIX);
-		fflush(stdout);
+		if (!gui_worker) {
+			printf(SHELL_PREFIX);
+			fflush(stdout);
+		}
 	}
 
 	route_disable(&client.route);
