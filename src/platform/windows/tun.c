@@ -235,7 +235,7 @@ ssize_t tun_read(TUN_DEVICE_T *dev, uint8_t *buffer, size_t buffer_size) {
 		if (error == ERROR_HANDLE_EOF)
 			return -1;
 
-		log_msg(ERROR_MSG, OTHER_RT, "Wintun packet read failed");
+		log_msg(ERROR_MSG, OTHER_RT, "Wintun packet read failed (Windows error %lu)", (unsigned long)error);
 		return -1;
 	}
 
@@ -280,6 +280,7 @@ int tun_wait_readable(TUN_DEVICE_T *dev, int timeout_ms) {
 	if (result == WAIT_TIMEOUT)
 		return 0;
 
+	log_msg(ERROR_MSG, OTHER_RT, "Wintun read wait failed (Windows error %lu)", (unsigned long)GetLastError());
 	return -1;
 }
 

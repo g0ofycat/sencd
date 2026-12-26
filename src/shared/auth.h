@@ -39,6 +39,7 @@ typedef struct {
 typedef struct {
 	uint8_t session_nonce[SESSION_NONCE_SIZE];
 	uint64_t session_id;
+	uint8_t tunnel_ip_octet;
 } AUTH_SUCCESS_T;
 
 #endif

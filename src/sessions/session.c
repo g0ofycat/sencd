@@ -164,6 +164,7 @@ int session_server_connect(SESSION_T *session) {
 	memset(&success_data, 0, sizeof(success_data));
 
 	success_data.session_id = session->session_id;
+	success_data.tunnel_ip_octet = session->tunnel_ip_octet;
 
 	memcpy(
 			success_data.session_nonce,
@@ -317,6 +318,7 @@ int session_authenticate_client(SESSION_T *session) {
 	packet_destroy(&result);
 
 	session->session_id = success.session_id;
+	session->tunnel_ip_octet = success.tunnel_ip_octet;
 
 	memcpy(
 			session->session_nonce,

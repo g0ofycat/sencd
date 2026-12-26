@@ -41,14 +41,14 @@ SESSION_T *session_manager_connect(SESSION_MANAGER_T *manager,
 		return NULL;
 	}
 
-	if (session_server_connect(session) != 0) {
+	if (session_manager_add(manager, session) != 0) {
 		session_destroy(session);
 		free(session);
 		return NULL;
 	}
 
-	if (session_manager_add(manager, session) != 0) {
-		session_destroy(session);
+	if (session_server_connect(session) != 0) {
+		session_manager_remove(manager, session->session_id);
 		free(session);
 		return NULL;
 	}
@@ -90,7 +90,7 @@ void session_manager_disconnect_all(SESSION_MANAGER_T *manager) {
 int session_manager_add(SESSION_MANAGER_T *manager, SESSION_T *session) {
 	thread_mutex_lock(&manager->lock);
 
-	for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
+	for (uint32_t i = 0; i < MAX_SESSIONS && i + 2 <= 254; i++) {
 		if (manager->sessions[i] == NULL) {
 			session->tunnel_ip_octet = (uint8_t)(i + 2);
 			manager->sessions[i] = session;
@@ -143,6 +143,19 @@ SESSION_T *session_manager_get(SESSION_MANAGER_T *manager,
 	thread_mutex_unlock(&manager->lock);
 
 	return NULL;
+}
+
+static void session_manager_prune_dead(SESSION_MANAGER_T *manager) {
+	for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
+		SESSION_T *session = manager->sessions[i];
+		if (session == NULL)
+			continue;
+
+		if (platform_socket_alive(session->socket))
+			continue;
+
+		session_manager_remove(manager, session->session_id);
+	}
 }
 
 int session_manager_udp_bind(SESSION_MANAGER_T *manager, uint16_t port) {
@@ -209,18 +222,29 @@ void *session_manager_udp_listener(void *arg) {
 		if (tunnel_packet_peek_session_id(buffer, (size_t)received, &session_id) != 0)
 			continue;
 
-		SESSION_T *session = session_manager_get(manager, session_id);
-		if (session == NULL)
-			continue;
-
 		thread_mutex_lock(&manager->lock);
+		SESSION_T *session = NULL;
+		for (uint32_t i = 0; i < MAX_SESSIONS; i++) {
+			SESSION_T *candidate = manager->sessions[i];
+			if (candidate != NULL && candidate->session_id == session_id &&
+					candidate->state == SESSION_ESTABLISHED) {
+				session = candidate;
+				break;
+			}
+		}
+		if (session == NULL) {
+			thread_mutex_unlock(&manager->lock);
+			continue;
+		}
+
 		session->udp.peer_addr = from;
 		session->udp.peer_known = 1;
-		thread_mutex_unlock(&manager->lock);
 
 		unsigned long long plaintext_len = 0;
-		if (tunnel_packet_decode(buffer, (size_t)received, &session->crypto,
-					plaintext, &plaintext_len) != 0)
+		int decode_result = tunnel_packet_decode(buffer, (size_t)received, &session->crypto,
+					plaintext, &plaintext_len);
+		thread_mutex_unlock(&manager->lock);
+		if (decode_result != 0)
 			continue;
 
 		size_t final_len = tunnel_pipeline_decompress(plaintext, (size_t)plaintext_len, decompressed, TUNNEL_PACKET_MAX_PLAINTEXT);
@@ -265,8 +289,10 @@ void *session_manager_tun_sender(void *arg) {
 
 		if (!platform_socket_valid(manager->udp_socket))
 			break;
-		if (ready <= 0)
+		if (ready <= 0) {
+			session_manager_prune_dead(manager);
 			continue;
+		}
 
 		ssize_t received = tun_read(manager->tun, raw, TUNNEL_PACKET_MAX_PLAINTEXT);
 		if (received < 20)

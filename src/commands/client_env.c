@@ -95,22 +95,61 @@ static void *client_tun_sender(void *arg) {
 	}
 
 	CLIENT_T *client = (CLIENT_T *)arg;
+	int logged_ready = 0;
+	int logged_read = 0;
+	int logged_compress = 0;
+	int logged_encode = 0;
+	int logged_sent = 0;
+	int send_errors = 0;
+	log_msg(INFO_MSG, CLIENT_RT, "TUN sender thread started");
 
 	while (client->session.state == SESSION_ESTABLISHED && platform_socket_valid(client->session.udp.socket)) {
 		int ready = tun_wait_readable(client->tun, 1000);
 
 		if (client->session.state != SESSION_ESTABLISHED || !platform_socket_valid(client->session.udp.socket))
 			break;
-		if (ready <= 0)
+		if (ready < 0) {
+			if (!logged_ready) {
+				log_msg(ERROR_MSG, CLIENT_RT, "TUN wait failed");
+				logged_ready = 1;
+			}
+			break;
+		}
+		if (ready == 0)
 			continue;
+		if (!logged_ready) {
+			log_msg(INFO_MSG, CLIENT_RT, "TUN is readable");
+			logged_ready = 1;
+		}
 
 		ssize_t received = tun_read(client->tun, raw, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (received <= 0)
+		if (received < 0) {
+			if (!logged_read) {
+				log_msg(ERROR_MSG, CLIENT_RT, "TUN read returned %lld", (long long)received);
+				logged_read = 1;
+			}
+			break;
+		}
+		if (received == 0)
 			continue;
+		if (!logged_read) {
+			log_msg(INFO_MSG, CLIENT_RT, "TUN read %lld bytes", (long long)received);
+			logged_read = 1;
+		}
 
 		size_t compressed_len = tunnel_pipeline_compress(raw, (size_t)received, compressed, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (compressed_len == 0)
+		if (compressed_len == 0) {
+			if (!logged_compress) {
+				log_msg(ERROR_MSG, CLIENT_RT, "TUN compress failed for %lld bytes", (long long)received);
+				logged_compress = 1;
+			}
 			continue;
+		}
+		if (!logged_compress) {
+			log_msg(INFO_MSG, CLIENT_RT, "TUN compressed %lld -> %llu bytes",
+					(long long)received, (unsigned long long)compressed_len);
+			logged_compress = 1;
+		}
 
 		size_t encoded_len = 0;
 		if (tunnel_packet_encode(&(TUNNEL_PACKET_ENCODE_T){
@@ -119,12 +158,30 @@ static void *client_tun_sender(void *arg) {
 					.plaintext = compressed,
 					.plaintext_len = compressed_len
 					}, &client->session.crypto, encoded, &encoded_len) != 0) {
+			if (!logged_encode) {
+				log_msg(ERROR_MSG, CLIENT_RT, "TUN packet encode failed");
+				logged_encode = 1;
+			}
 			continue;
+		}
+		if (!logged_encode) {
+			log_msg(INFO_MSG, CLIENT_RT, "TUN encoded %llu bytes", (unsigned long long)encoded_len);
+			logged_encode = 1;
 		}
 
 		ssize_t sent = send(client->session.udp.socket, (const char *)encoded, (int)encoded_len, 0);
-		if (sent < 0)
-			log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed");
+		if (sent < 0) {
+			if (send_errors++ < 3) {
+#ifdef _WIN32
+				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed (WSA error %d)", WSAGetLastError());
+#else
+				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel send failed (errno %d)", errno);
+#endif
+			}
+		} else if (!logged_sent) {
+			log_msg(INFO_MSG, CLIENT_RT, "UDP tunnel sent %lld bytes", (long long)sent);
+			logged_sent = 1;
+		}
 	}
 
 	free(raw);
@@ -148,6 +205,10 @@ static void *client_udp_receiver(void *arg) {
 	}
 
 	CLIENT_T *client = (CLIENT_T *)arg;
+	int logged_received = 0;
+	int decode_errors = 0;
+	int decompress_errors = 0;
+	int tun_write_errors = 0;
 
 	while (client->session.state == SESSION_ESTABLISHED && platform_socket_valid(client->session.udp.socket)) {
 		fd_set readfds;
@@ -166,17 +227,31 @@ static void *client_udp_receiver(void *arg) {
 		if (received <= 0)
 			continue;
 
+		if (!logged_received) {
+			log_msg(INFO_MSG, CLIENT_RT, "UDP tunnel received %lld bytes", (long long)received);
+			logged_received = 1;
+		}
+
 		unsigned long long plaintext_len = 0;
 		if (tunnel_packet_decode(buffer, (size_t)received, &client->session.crypto,
-					plaintext, &plaintext_len) != 0)
+					plaintext, &plaintext_len) != 0) {
+			if (decode_errors++ < 3)
+				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel packet decode failed");
 			continue;
+		}
 
 		size_t final_len = tunnel_pipeline_decompress(plaintext, (size_t)plaintext_len, decompressed, TUNNEL_PACKET_MAX_PLAINTEXT);
-		if (final_len == 0)
+		if (final_len == 0) {
+			if (decompress_errors++ < 3)
+				log_msg(ERROR_MSG, CLIENT_RT, "UDP tunnel packet decompress failed");
 			continue;
+		}
 
 		if (client->tun != NULL) {
-			tun_write(client->tun, decompressed, final_len);
+			if (tun_write(client->tun, decompressed, final_len) < 0) {
+				if (tun_write_errors++ < 3)
+					log_msg(ERROR_MSG, CLIENT_RT, "TUN write failed");
+			}
 		}
 	}
 
@@ -208,6 +283,23 @@ static void *client_listener(void *arg) {
 
 		if (session_client_connect(&data->client->session) == 0) {
 			log_msg(SUCCESS_MSG, CLIENT_RT, "Secure session created, now starting UDP tunnel...");
+
+			uint8_t octet = data->client->session.tunnel_ip_octet;
+			if (octet < 2 || octet > 254)
+				octet = 2;
+			char assigned_ip[INET_ADDRSTRLEN];
+			snprintf(assigned_ip, sizeof(assigned_ip), "10.8.0.%u", (unsigned)octet);
+			TUN_CONFIG_T tun_config = {
+				.address = assigned_ip,
+				.netmask = DEFAULT_NETMASK,
+				.ifname = CLIENT_TUN_INTERFACE_NAME
+			};
+			data->client->tun = tun_open(&tun_config);
+			if (data->client->tun == NULL) {
+				log_msg(ERROR_MSG, CLIENT_RT, "Failed to open TUN device, are you running this command with root privileges?");
+				data->connection_status = 1;
+				return NULL;
+			}
 
 			if (udp_tunnel_client_open(&data->client->session.udp, data->ip, data->port) == 0) {
 				if (route_enable(&data->client->route, data->ip, CLIENT_TUN_INTERFACE_NAME,
@@ -248,6 +340,7 @@ void start_client_environment(int argc, char *argv[]) {
 	session_init(&client.session, SESSION_CLIENT);
 
 	route_manager_init(&client.route);
+	client.tun = NULL;
 	memset(&client.identity, 0, sizeof(client.identity));
 	char identity_path[PATH_MAX];
 	if (crypto_config_path("client_identity.key", identity_path, sizeof(identity_path)) != 0 ||
@@ -273,18 +366,13 @@ void start_client_environment(int argc, char *argv[]) {
 	if (argc > 3)
 		data.port = (uint16_t)atoi(argv[3]);
 
-	TUN_CONFIG_T tun_config = {.address = CLIENT_DEFAULT_VNI, .netmask = DEFAULT_NETMASK, .ifname = CLIENT_TUN_INTERFACE_NAME};
-	client.tun = tun_open(&tun_config);
-	if (client.tun == NULL) {
-		log_msg(ERROR_MSG, CLIENT_RT, "Failed to open TUN device, are you running this command with root privileges?");
-		return;
-	}
-
 	thread_create(&listener, client_listener, &data);
 	thread_join(listener, NULL);
 
-	if (data.connection_status != 0)
+	if (data.connection_status != 0) {
+		tun_close(client.tun);
 		return;
+	}
 
 	thread_t receiver;
 	thread_create(&receiver, client_receiver, &client);
@@ -333,4 +421,5 @@ void start_client_environment(int argc, char *argv[]) {
 	route_disable(&client.route);
 	if (client.connection.state != CONNECTION_DISCONNECTED)
 		connection_disconnect(&client.connection);
+	tun_close(client.tun);
 }

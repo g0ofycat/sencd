@@ -40,8 +40,35 @@ static inline int platform_socket_init(void) {
 static inline void platform_socket_cleanup(void) {
 	WSACleanup();
 }
+
+/// @brief check whether a TCP socket is still connected without consuming data
+/// @param socket
+/// @return int: 1 when alive or unknown, 0 when the peer has closed / errored
+static inline int platform_socket_alive(socket_t socket) {
+	if (!platform_socket_valid(socket))
+		return 0;
+
+	fd_set readfds;
+	FD_ZERO(&readfds);
+	FD_SET(socket, &readfds);
+	struct timeval timeout = {.tv_sec = 0, .tv_usec = 0};
+	int ready = select(0, &readfds, NULL, NULL, &timeout);
+	if (ready == 0)
+		return 1;
+	if (ready < 0)
+		return WSAGetLastError() == WSAEINTR;
+
+	char probe;
+	int received = recv(socket, &probe, 1, MSG_PEEK);
+	if (received > 0)
+		return 1;
+	if (received < 0 && WSAGetLastError() == WSAEWOULDBLOCK)
+		return 1;
+	return 0;
+}
 #else
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -65,6 +92,22 @@ static inline int platform_socket_init(void) {
 }
 
 static inline void platform_socket_cleanup(void) {
+}
+
+/// @brief check whether a TCP socket is still connected without consuming data
+/// @param socket
+/// @return int: 1 when alive or unknown, 0 when the peer has closed / errored
+static inline int platform_socket_alive(socket_t socket) {
+	if (!platform_socket_valid(socket))
+		return 0;
+
+	char probe;
+	ssize_t received = recv(socket, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
+	if (received > 0)
+		return 1;
+	if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+		return 1;
+	return 0;
 }
 #endif
 
