@@ -31,12 +31,18 @@ sudo sysctl -w net.ipv4.ip_forward=1
 
 To make this persist across reboots, add `net.ipv4.ip_forward=1` to `/etc/sysctl.conf` and run `sudo sysctl -p`
 
-3. Set up NAT so tunneled traffic can reach the real internet. sencd creates a virtual network interface named `sencd0` on the server, assigned an address on the `10.8.0.0/24` subnet. Packets arriving on it need to be translated (NAT'd) out through your server's real internet-facing interface. Check yours with `ip a` - it's commonly `eth0`, but modern Ubuntu installs often use predictable names like `enp0s3` instead
+3. Set up NAT so tunneled traffic can reach the real internet. sencd creates a virtual network interface named `sencd0` on the server, assigned an address on the `10.8.0.0/24` subnet. Packets arriving on it need to be translated (NAT'd) out through your server's real internet-facing interface. Check yours with `ip a` or `ip route get 1.1.1.1` - it's commonly `eth0`, but modern Ubuntu installs often use predictable names like `enp0s3` instead
 
 ```
 sudo iptables -t nat -A POSTROUTING -o <your-interface> -j MASQUERADE
 sudo iptables -A FORWARD -i sencd0 -o <your-interface> -j ACCEPT
 sudo iptables -A FORWARD -i <your-interface> -o sencd0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+```
+
+Because the tunnel MTU is 1380 (smaller than a typical 1500-byte ethernet MTU), also clamp TCP MSS on forwarded connections to avoid stalled HTTP/HTTPS downloads:
+
+```
+sudo iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 ```
 
 To persist these rules across reboots, install `iptables-persistent` (`sudo apt install iptables-persistent`) and save with `sudo netfilter-persistent save`
