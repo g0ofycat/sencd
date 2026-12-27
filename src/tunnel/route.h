@@ -12,6 +12,8 @@
 
 #include "../debug/logs.h"
 
+#define TUNNEL_DNS_SERVER "1.1.1.1"
+
 //--============
 // -- TYPEDEFS
 //--============
@@ -30,6 +32,7 @@ typedef struct {
 	uint8_t tunnel_route_mask;
 	int enabled;
 	int endpoint_via_gateway;
+	int dns_configured;
 } ROUTE_MANAGER_T;
 
 //--============

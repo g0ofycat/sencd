@@ -2,10 +2,23 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <stdio.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
 #include <unistd.h>
+
+static void server_warn_ip_forwarding(void) {
+	FILE *fp = fopen("/proc/sys/net/ipv4/ip_forward", "r");
+	if (fp == NULL)
+		return;
+
+	int enabled = 0;
+	if (fscanf(fp, "%d", &enabled) == 1 && enabled != 1)
+		log_msg(WARN_MSG, SERVER_RT,
+				"IP forwarding is disabled; enable net.ipv4.ip_forward and NAT (see README) for internet access");
+	fclose(fp);
+}
 #endif
 
 //--============
@@ -137,6 +150,10 @@ void start_server_environment(int argc, char *argv[]) {
 		thread_mutex_destroy(&session_manager.lock);
 		return;
 	}
+
+#ifndef _WIN32
+	server_warn_ip_forwarding();
+#endif
 
 	force_logs = 0;
 

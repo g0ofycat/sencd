@@ -57,6 +57,17 @@ The optional GTK4 interface can be started from
 Linux when GTK4 was found during CMake configuration. On Windows, its native
 window and taskbar icons are embedded from `media/sencd-logo.ico`.
 
+When full-tunnel routing is enabled, the client also configures DNS (`1.1.1.1`)
+on its virtual adapter (via `SetInterfaceDnsSettings` on Windows or
+`resolvectl dns` on Linux) so hostnames, HTTP/HTTPS, and ICMP traffic work
+through the tunnel. If automatic DNS setup fails, set DNS on the `sencd1`
+adapter manually.
+
+To verify web access after connecting: `ping -4 1.1.1.1`,
+`nslookup example.com 1.1.1.1`, and `curl http://example.com`. Note that the
+server must have IP forwarding and NAT configured as described above; the
+server logs a warning at startup if `net.ipv4.ip_forward` is disabled.
+
 ## Basic Usage
 
 ### Server

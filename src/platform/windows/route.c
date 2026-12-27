@@ -87,6 +87,68 @@ static int route_parse_ipv4(const char *text, IN_ADDR *address,
 	return 1;
 }
 
+#define SENCD_DNS_INTERFACE_SETTINGS_VERSION1 1UL
+#define SENCD_DNS_SETTING_NAMESERVER 0x0002ULL
+
+typedef struct {
+	ULONG Version;
+	ULONG64 Flags;
+	PWSTR Domain;
+	PWSTR NameServer;
+	PWSTR SearchList;
+	ULONG RegistrationEnabled;
+	ULONG RegisterAdapterName;
+	ULONG EnableLLMNR;
+	ULONG QueryAdapterName;
+	PWSTR ProfileNameServer;
+} SENCD_DNS_INTERFACE_SETTINGS_T;
+
+typedef DWORD (WINAPI *set_interface_dns_settings_fn)(GUID,
+		const SENCD_DNS_INTERFACE_SETTINGS_T *);
+
+static int route_set_dns(const char *ifname, const char *dns_server) {
+	HMODULE iphlpapi = GetModuleHandleA("iphlpapi.dll");
+	if (iphlpapi == NULL)
+		return 1;
+
+	set_interface_dns_settings_fn set_dns =
+		(set_interface_dns_settings_fn)GetProcAddress(iphlpapi, "SetInterfaceDnsSettings");
+	if (set_dns == NULL)
+		return 1;
+
+	NET_LUID luid;
+	NET_IFINDEX index;
+	if (route_get_interface(ifname, &luid, &index) != 0)
+		return 1;
+
+	GUID interface_guid;
+	DWORD result = ConvertInterfaceLuidToGuid(&luid, &interface_guid);
+	if (result != NO_ERROR) {
+		route_log_error("Could not resolve the tunnel interface GUID", result);
+		return 1;
+	}
+
+	WCHAR dns_wide[128];
+	int count = MultiByteToWideChar(CP_UTF8, 0, dns_server, -1,
+			dns_wide, (int)(sizeof(dns_wide) / sizeof(dns_wide[0])));
+	if (count == 0)
+		return 1;
+
+	SENCD_DNS_INTERFACE_SETTINGS_T settings;
+	memset(&settings, 0, sizeof(settings));
+	settings.Version = SENCD_DNS_INTERFACE_SETTINGS_VERSION1;
+	settings.Flags = SENCD_DNS_SETTING_NAMESERVER;
+	settings.NameServer = dns_wide;
+
+	result = set_dns(interface_guid, &settings);
+	if (result != NO_ERROR) {
+		route_log_error("Could not configure DNS on the tunnel interface", result);
+		return 1;
+	}
+
+	return 0;
+}
+
 static void route_build_endpoint_entry(const ROUTE_MANAGER_T *route,
 		MIB_IPFORWARD_ROW2 *row) {
 	IN_ADDR prefix;
@@ -218,6 +280,13 @@ int route_enable(ROUTE_MANAGER_T *route, const char *endpoint_ip,
 		return 1;
 	}
 
+	if (route_set_dns(tunnel_ifname, TUNNEL_DNS_SERVER) == 0)
+		route->dns_configured = 1;
+	else
+		log_msg(WARN_MSG, CLIENT_RT,
+				"Could not set tunnel DNS to %s; set DNS on %s manually to browse the web",
+				TUNNEL_DNS_SERVER, tunnel_ifname);
+
 	route->enabled = 1;
 	log_msg(INFO_MSG, CLIENT_RT,
 			"IPv4 default traffic routed through tunnel %s (%s)",
@@ -228,6 +297,8 @@ int route_enable(ROUTE_MANAGER_T *route, const char *endpoint_ip,
 void route_disable(ROUTE_MANAGER_T *route) {
 	if (route == NULL)
 		return;
+
+	route->dns_configured = 0;
 
 	MIB_IPFORWARD_ROW2 row;
 	if ((route->tunnel_route_mask & 2) != 0) {

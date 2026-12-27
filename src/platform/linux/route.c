@@ -67,6 +67,20 @@ static int parse_route_get(const char *line, char *gateway, size_t gateway_size,
 	return parse_default_route(line, gateway, gateway_size, dev, dev_size);
 }
 
+static int route_set_dns(const ROUTE_MANAGER_T *route, int enable) {
+	char cmd[512];
+	if (run_cmd("command -v resolvectl >/dev/null 2>&1") != 0)
+		return 1;
+
+	if (enable)
+		snprintf(cmd, sizeof(cmd), "resolvectl dns %s %s",
+				route->tunnel_ifname, TUNNEL_DNS_SERVER);
+	else
+		snprintf(cmd, sizeof(cmd), "resolvectl revert %s", route->tunnel_ifname);
+
+	return run_cmd(cmd);
+}
+
 void route_manager_init(ROUTE_MANAGER_T *route) {
 	memset(route, 0, sizeof(*route));
 }
@@ -125,6 +139,13 @@ int route_enable(ROUTE_MANAGER_T *route, const char *endpoint_ip,
 	}
 
 	route->enabled = 1;
+	if (route_set_dns(route, 1) == 0)
+		route->dns_configured = 1;
+	else
+		log_msg(WARN_MSG, CLIENT_RT,
+				"Could not set tunnel DNS to %s; set DNS on %s manually to browse the web",
+				TUNNEL_DNS_SERVER, route->tunnel_ifname);
+
 	log_msg(INFO_MSG, CLIENT_RT, "Default route set via tunnel %s (%s)",
 			route->tunnel_ifname, route->tunnel_gateway);
 	return 0;
@@ -135,6 +156,11 @@ void route_disable(ROUTE_MANAGER_T *route) {
 
 	if (route == NULL)
 		return;
+
+	if (route->dns_configured && route->tunnel_ifname[0] != '\0') {
+		route_set_dns(route, 0);
+		route->dns_configured = 0;
+	}
 
 	if (route->enabled && route->tunnel_gateway[0] != '\0' && route->tunnel_ifname[0] != '\0') {
 		snprintf(cmd, sizeof(cmd), "ip route del default via %s dev %s metric 1",

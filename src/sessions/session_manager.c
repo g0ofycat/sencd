@@ -317,7 +317,7 @@ void *session_manager_tun_sender(void *arg) {
 				goto tun_sender_done;
 			if (received == 0)
 				break;
-			if (received < 20)
+			if (received < 20 || (raw[0] >> 4) != 4)
 				continue;
 
 			size_t compressed_len = tunnel_pipeline_compress(raw, (size_t)received, compressed, TUNNEL_PACKET_MAX_PLAINTEXT);
